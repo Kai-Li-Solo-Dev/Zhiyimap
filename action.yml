@@ -1,0 +1,98 @@
+name: 'Zhiyimap Repo Map & Report Verifier'
+description: 'Deterministic, zero-LLM static repository scanner and AI report citation verifier.'
+author: 'Kai-Li-Solo-Dev'
+
+branding:
+  icon: 'map'
+  color: 'blue'
+
+inputs:
+  command:
+    description: 'Command to run: scan or verify-report.'
+    required: false
+    default: 'scan'
+  path:
+    description: 'Repository path to scan (used when command is scan).'
+    required: false
+    default: '.'
+  out:
+    description: 'Output path for catalog.json (used when command is scan, or catalog path for verify-report).'
+    required: false
+    default: '.intake/catalog.json'
+  report:
+    description: 'Path to AI-generated Markdown/JSON report (required when command is verify-report).'
+    required: false
+    default: ''
+  require-all-conflicts:
+    description: 'Strict audit mode for verify-report: fail if any core conflict is omitted (true or false).'
+    required: false
+    default: 'false'
+  python-version:
+    description: 'Python version to set up (requires >= 3.11).'
+    required: false
+    default: '3.12'
+  version:
+    description: 'Optional zhiyimap PyPI version to install. Defaults to running the pinned action ref directly.'
+    required: false
+    default: ''
+  args:
+    description: 'Additional CLI arguments passed to zhiyimap.'
+    required: false
+    default: ''
+
+outputs:
+  catalog:
+    description: 'Path to the catalog.json file.'
+    value: ${{ inputs.out }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Run zhiyimap
+      shell: bash
+      env:
+        INPUT_COMMAND: ${{ inputs.command }}
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_OUT: ${{ inputs.out }}
+        INPUT_REPORT: ${{ inputs.report }}
+        INPUT_REQUIRE_ALL_CONFLICTS: ${{ inputs.require-all-conflicts }}
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_ARGS: ${{ inputs.args }}
+      run: |
+        set -euo pipefail
+
+        if [ -n "${INPUT_VERSION}" ]; then
+          python -m pip install --quiet --no-deps "zhiyimap==${INPUT_VERSION#v}"
+          BASE_CMD=(zhiyimap)
+        else
+          export PYTHONPATH="${GITHUB_ACTION_PATH}${PYTHONPATH:+:${PYTHONPATH}}"
+          BASE_CMD=(python -m zhiyimap)
+        fi
+
+        if [ "${INPUT_COMMAND}" = "scan" ]; then
+          CMD=("${BASE_CMD[@]}" scan "${INPUT_PATH}" --out "${INPUT_OUT}")
+        elif [ "${INPUT_COMMAND}" = "verify-report" ]; then
+          if [ -z "${INPUT_REPORT}" ]; then
+            echo "::error::inputs.report is required when command=verify-report"
+            exit 2
+          fi
+          CMD=("${BASE_CMD[@]}" verify-report --catalog "${INPUT_OUT}" --report "${INPUT_REPORT}")
+          if [ "${INPUT_REQUIRE_ALL_CONFLICTS}" = "true" ]; then
+            CMD+=("--require-all-conflicts")
+          fi
+        else
+          echo "::error::Unsupported command '${INPUT_COMMAND}' (expected 'scan' or 'verify-report')"
+          exit 2
+        fi
+
+        if [ -n "${INPUT_ARGS}" ]; then
+          read -r -a EXTRA_ARGS <<< "${INPUT_ARGS}"
+          CMD+=("${EXTRA_ARGS[@]}")
+        fi
+
+        "${CMD[@]}"

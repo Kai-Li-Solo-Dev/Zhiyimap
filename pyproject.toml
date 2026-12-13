@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "zhiyimap"
+version = "2.0.0"
+description = "Pre-work repository map for humans and AI agents — deterministic, zero-LLM static scanner in pure Python 3.11+ stdlib."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = []
+keywords = ["static-analysis", "codebase-map", "ai-agent", "ast", "cli", "zhiyi"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Quality Assurance",
+]
+
+[project.urls]
+Homepage = "https://github.com/Kai-Li-Solo-Dev/Zhiyimap"
+Repository = "https://github.com/Kai-Li-Solo-Dev/Zhiyimap"
+Issues = "https://github.com/Kai-Li-Solo-Dev/Zhiyimap/issues"
+
+[project.scripts]
+zhiyimap = "zhiyimap:main"
+
+[tool.setuptools]
+packages = ["zhiyimap", "zhiyimap.units"]
+
+[tool.pytest.ini_options]
+pythonpath = ["zhiyimap/units", "."]
+testpaths = ["tests"]

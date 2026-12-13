@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    name: verify (${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install package and pytest
+        run: |
+          python -m pip install --no-deps -e .
+          python -m pip install pytest
+      - name: Run unit tests
+        run: pytest -q
+      - name: Smoke test CLI
+        run: |
+          zhiyimap scan . --out /tmp/zhiyimap-catalog.json
+          zhiyimap list --catalog /tmp/zhiyimap-catalog.json --scope core --non-empty
+          python3 intake.py list --catalog /tmp/zhiyimap-catalog.json --scope core --non-empty
