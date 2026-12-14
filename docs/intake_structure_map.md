@@ -1,3 +1,5 @@
+> **v2.2 Update**: v2.2 adds `capability_manifest_core` (11th pure stdlib core for top-level `catalog.capabilities.unchecked_layers`), `verify-report --min-citations` (default `1`), `get --sort`, and human-only `zhiyimap decide`. See `README.md` for user-facing CLI and upgrade details.
+
 # Intake Receiver Structure Map (v0.4 — Gate-Map Ready)
 
 ## 0. Usage & Needs (Prototype-Distilled Checklist)

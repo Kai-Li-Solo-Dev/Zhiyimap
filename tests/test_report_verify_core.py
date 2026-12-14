@@ -165,7 +165,7 @@ def test_extract_from_report_fail_closed_bad_cited_fact_ids(bad_cited: object) -
 def test_verify_report_pass_zero_conflicts_empty_reports() -> None:
     catalog: dict[str, object] = {"facts_by_id": {}}
     for empty_report in ("", {}):
-        res = verify_report(catalog, empty_report)
+        res = verify_report(catalog, empty_report, min_citations=0)
         assert isinstance(res, VerificationResult)
         assert res.passed is True
         assert res.cited_fact_ids == ()
@@ -193,7 +193,7 @@ def test_verify_report_pass_all_core_conflicts_cited_and_non_core_ignored() -> N
         "- `db.pool:abcdef012345#2`\n"
         "- Context: `api.rate:222222222222`\n"
     )
-    res = verify_report(catalog, report, require_all_core_conflicts=True)
+    res = verify_report(catalog, report, require_all_core_conflicts=True, min_citations=0)
     assert res.passed is True
     assert res.cited_fact_ids == (
         "api.auth:0123456789ab",
@@ -263,6 +263,7 @@ def test_verify_report_default_still_fails_on_hallucinated_citation() -> None:
         catalog,
         {"cited_fact_ids": ["fake:123"], "body": "Omitted core conflict."},
         require_all_core_conflicts=False,
+        min_citations=0,
     )
     assert dict_res.passed is False
     assert dict_res.valid_cited_fact_ids == ()
@@ -338,7 +339,7 @@ def test_verify_report_fail_both_hallucinated_and_dropped() -> None:
         "cited_fact_ids": ["fake:123"],
         "body": "Also hallucinated `net.tls:cccccccccccc`",
     }
-    res = verify_report(catalog, report, require_all_core_conflicts=True)
+    res = verify_report(catalog, report, require_all_core_conflicts=True, min_citations=0)
     assert res.passed is False
     assert res.valid_cited_fact_ids == ()
     assert res.hallucinated_fact_ids == ("fake:123", "net.tls:cccccccccccc")
@@ -396,7 +397,7 @@ def test_verify_report_subcategories_without_core_conflicts_key() -> None:
         "facts_by_id": {},
         "subcategories": {"other.bucket": []},
     }
-    res = verify_report(catalog, "", require_all_core_conflicts=True)
+    res = verify_report(catalog, "", require_all_core_conflicts=True, min_citations=0)
     assert res.passed is True
 
 
@@ -423,6 +424,7 @@ def test_verification_result_frozen_and_to_dict_json_serializable() -> None:
         "valid_cited_fact_ids": ["api.auth:0123456789ab"],
         "hallucinated_fact_ids": [],
         "dropped_core_conflicts": [],
+        "malformed_citations": [],
         "summary": "PASS: 1 valid citation(s), 0 hallucinated, 0 dropped core conflict(s).",
     }
     for key in (
@@ -489,3 +491,33 @@ def test_verify_report_fail_closed_non_bool_require_all_core_conflicts(
             "",
             require_all_core_conflicts=bad_flag,  # type: ignore[arg-type]
         )
+
+
+def test_v22_min_citations_default_fails_zero() -> None:
+    catalog: dict[str, object] = {"facts_by_id": {}}
+    res = verify_report(catalog, "No citations here.")
+    assert res.passed is False
+    assert res.valid_cited_fact_ids == ()
+    assert "insufficient" in res.summary.lower()
+
+
+def test_v22_min_citations_rejects_bool_and_negative() -> None:
+    catalog: dict[str, object] = {"facts_by_id": {}}
+    with pytest.raises(ValueError):
+        verify_report(catalog, "", min_citations=-1)
+    with pytest.raises(ValueError):
+        verify_report(catalog, "", min_citations=True)  # type: ignore[arg-type]
+
+
+def test_v22_malformed_citations_fail_closed_even_when_min_zero() -> None:
+    catalog: dict[str, object] = {
+        "facts_by_id": {"hotspots.complexity:14b7e32688aa": {"scope": "core", "status": "gap"}}
+    }
+    bad_dup = "Hotspot [hotspots.complexity:hotspots.complexity:14b7e32688aa]"
+    res = verify_report(catalog, bad_dup, min_citations=0)
+    assert res.passed is False
+    assert len(res.malformed_citations) >= 1
+    bad_hash = "Hotspot [hotspots.complexity:badhash]"
+    res2 = verify_report(catalog, bad_hash, min_citations=0)
+    assert res2.passed is False
+    assert len(res2.malformed_citations) >= 1

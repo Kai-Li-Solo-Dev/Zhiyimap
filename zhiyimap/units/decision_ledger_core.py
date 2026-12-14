@@ -407,3 +407,116 @@ def validate_decision_ledger(
             )
         )
     return tuple(signals)
+
+
+ALLOWED_DECISION_ACTIONS: frozenset[str] = frozenset({"waive", "accept", "defer"})
+HUMAN_DECIDED_BY: str = "human"
+_DECISION_ID_RE: re.Pattern[str] = re.compile(r"[A-Za-z0-9._:-]+")
+_WRITEBACK_ENTRY_KEYS: frozenset[str] = frozenset(
+    {"id", "action", "summary", "targets", "rationale", "decided_by"}
+)
+
+
+def _is_valid_writeback_decision_id(value: object) -> bool:
+    return isinstance(value, str) and bool(_DECISION_ID_RE.fullmatch(value))
+
+
+def _is_valid_action(value: object) -> bool:
+    return isinstance(value, str) and value in ALLOWED_DECISION_ACTIONS
+
+
+def _is_human_actor(value: object) -> bool:
+    return isinstance(value, str) and value == HUMAN_DECIDED_BY
+
+
+def build_decision_entry(
+    *,
+    decision_id: str,
+    action: str,
+    summary: str,
+    targets: dict[str, str],
+    rationale: str = "",
+    decided_by: str = HUMAN_DECIDED_BY,
+) -> dict[str, object]:
+    if not _is_valid_writeback_decision_id(decision_id):
+        raise ValueError(f"invalid decision_id: {decision_id!r}")
+    if not _is_valid_action(action):
+        raise ValueError(f"invalid action: {action!r}")
+    if not _is_nonempty_str(summary):
+        raise ValueError("summary must be a non-empty str")
+    if not _validate_targets_map(targets):
+        raise ValueError("targets must map valid relative POSIX paths to 12-char hex hashes")
+    if not isinstance(rationale, str):
+        raise ValueError("rationale must be a str")
+    if not _is_human_actor(decided_by):
+        raise ValueError("decided_by must be 'human' (Upper Wall guard)")
+    return {
+        "id": decision_id,
+        "action": action,
+        "summary": summary.strip(),
+        "targets": {path: targets[path] for path in sorted(targets)},
+        "rationale": rationale,
+        "decided_by": HUMAN_DECIDED_BY,
+    }
+
+
+def _normalize_writeback_entry(new_entry: object) -> dict[str, object]:
+    if not isinstance(new_entry, dict):
+        raise ValueError("new_entry must be a dict")
+    extra_keys = set(new_entry.keys()) - _WRITEBACK_ENTRY_KEYS
+    if extra_keys:
+        raise ValueError(f"unexpected keys in new_entry: {sorted(extra_keys)}")
+    return build_decision_entry(
+        decision_id=new_entry.get("id"),  # type: ignore[arg-type]
+        action=new_entry.get("action"),  # type: ignore[arg-type]
+        summary=new_entry.get("summary"),  # type: ignore[arg-type]
+        targets=new_entry.get("targets"),  # type: ignore[arg-type]
+        rationale=new_entry.get("rationale", ""),  # type: ignore[arg-type]
+        decided_by=new_entry.get("decided_by"),  # type: ignore[arg-type]
+    )
+
+
+def _index_existing_decisions(decisions: list[object]) -> dict[str, dict[str, object]]:
+    indexed: dict[str, dict[str, object]] = {}
+    for idx, entry in enumerate(decisions):
+        validated, err = _validate_decision_entry(entry)
+        if err is not None:
+            raise ValueError(f"malformed existing decision at index {idx}: {err}")
+        entry_id = validated[0]  # type: ignore[index]
+        if entry_id in indexed:
+            raise ValueError(f"duplicate existing decision id: {entry_id!r}")
+        indexed[entry_id] = dict(entry)  # type: ignore[arg-type]
+    return indexed
+
+
+def _load_existing_decisions(
+    ledger_json_text: str | None,
+) -> dict[str, dict[str, object]]:
+    if ledger_json_text is None:
+        return {}
+    if not isinstance(ledger_json_text, str):
+        raise ValueError("ledger_json_text must be a str or None")
+    if not ledger_json_text.strip():
+        return {}
+    decisions, err = _parse_ledger_decisions(ledger_json_text)
+    if err is not None:
+        raise ValueError(f"invalid existing ledger JSON: {err}")
+    return _index_existing_decisions(decisions)  # type: ignore[arg-type]
+
+
+def merge_decisions(
+    ledger_json_text: str | None,
+    new_entry: dict[str, object],
+    *,
+    overwrite: bool = False,
+) -> str:
+    if not isinstance(overwrite, bool):
+        raise ValueError("overwrite must be a bool")
+    normalized = _normalize_writeback_entry(new_entry)
+    indexed = _load_existing_decisions(ledger_json_text)
+    entry_id = str(normalized["id"])
+    if entry_id in indexed and not overwrite:
+        raise ValueError(f"duplicate decision id: {entry_id!r} (pass overwrite=True to replace)")
+    indexed[entry_id] = normalized
+    ordered = [indexed[key] for key in sorted(indexed)]
+    return json.dumps({"decisions": ordered}, indent=2) + "\n"

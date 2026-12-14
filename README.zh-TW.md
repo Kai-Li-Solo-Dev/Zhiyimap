@@ -33,23 +33,29 @@ zhiyimap scan /path/to/repo --out catalog.json
 # 2. 查看 core 範圍內哪些子類別有訊號
 zhiyimap list --catalog catalog.json --scope core --non-empty
 
-# 3. 只拉取當前任務需要的視角
+# 3. 只拉取當前任務需要的視角（預設 `--sort severity` 高風險優先；可改用 `--sort id`）
 zhiyimap get \
   interfaces.modules \
   hotspots.complexity \
   env_vars.conflicts \
   git.cochange \
-  --catalog catalog.json --scope core --limit 30
+  --catalog catalog.json --scope core --sort severity --limit 30
 
 # 4. 查詢模組的反向引用爆炸半徑（涵蓋直接、相對、函式內延遲匯入與 `from pkg import submod`）
 zhiyimap importers path/to/module.py --catalog catalog.json
 
-# 5. 驗證 AI 撰寫的簡報（預設：零幻覺 fact_id 檢查；exit 0 = PASS，1 = FAIL）
+# 5. 驗證 AI 撰寫的簡報（v2.2 預設 `--min-citations 1`，零幻覺且格式錯誤引用一律 fail-closed；exit 0 = PASS，1 = FAIL）
 zhiyimap verify-report --catalog catalog.json --report report.md
 
-# 選用嚴格稽核模式：若漏報任何 core 衝突亦判定為 FAIL
+# 選用：允許舊流程 0 引用報告（`--min-citations 0`）或要求涵蓋所有 core 衝突（`--require-all-conflicts`）
+zhiyimap verify-report --catalog catalog.json --report report.md --min-citations 0
 zhiyimap verify-report --catalog catalog.json --report report.md --require-all-conflicts
+
+# 6. 由人類寫入指紋決策至 .intake-decisions.json（僅限人類執行，AI 不可代跑）
+zhiyimap decide d_env_override waive --source-ref .env.example --summary "保留 staging 舊設定鍵" --repo /path/to/repo
 ```
+
+> **v2.2 升級提醒（不相容變更）**：`verify-report` 現在預設 `--min-citations 1`，空報告或零引用簡報會直接判定失敗。若既有 CI 流程需要相容零引用報告，請明確加上 `--min-citations 0`（或在 GitHub Action 設定 `min-citations: '0'`）；格式錯誤的方括號引用不論 `--min-citations` 設為何值皆會 fail-closed。此外 `scan` 會於頂層附加 `capabilities.unchecked_layers`，誠實揭露淺層 clone、git 歷史截斷或無 git 環境。
 
 ### GitHub Action（掃描＋引用驗證閘門）
 
@@ -57,19 +63,20 @@ zhiyimap verify-report --catalog catalog.json --report report.md --require-all-c
 
 ```yaml
 - name: Build deterministic repo map
-  uses: Kai-Li-Solo-Dev/Zhiyimap@v2.1.0
+  uses: Kai-Li-Solo-Dev/Zhiyimap@v2.2.0
   with:
     command: scan
     path: .
     out: .intake/catalog.json
 
 - name: Verify AI-generated brief against catalog
-  uses: Kai-Li-Solo-Dev/Zhiyimap@v2.1.0
+  uses: Kai-Li-Solo-Dev/Zhiyimap@v2.2.0
   with:
     command: verify-report
-    out: .intake/catalog.json  # 要驗證的 catalog 路徑
+    out: .intake/catalog.json
     report: .intake/pr-brief.md
     require-all-conflicts: 'false'
+    min-citations: '1'
 ```
 
 ## 掃描涵蓋層級
@@ -144,8 +151,8 @@ zhiyimap verify-report --catalog catalog.json --report report.md --require-all-c
 
 ## 架構與測試
 
-- **`zhiyimap/units/` 下 10 個純標準函式庫核心**（零 I/O、AST McCabe `CC <= 9`，硬上限 `<= 10`）＋ **1 個薄 CLI I/O 外殼**（`zhiyimap/cli.py`，並保留 `intake.py` 相容入口）。
-- **949 項單元測試**覆蓋全部 10 個核心（`pytest tests/` 執行時間 `~1 s`）。
+- **`zhiyimap/units/` 下 11 個純標準函式庫核心**（零 I/O、AST McCabe `CC <= 9`，硬上限 `<= 10`）＋ **1 個薄 CLI I/O 外殼**（`zhiyimap/cli.py`，並保留 `intake.py` 相容入口）。
+- **972 項單元測試**覆蓋全部 11 個核心與 CLI（`pytest tests/` 執行時間 `~1 s`）。
 - 同屬 [Zhiyi](https://github.com/Kai-Li-Solo-Dev/Zhiyi) 工具鏈，與 [Zhiyilink](https://github.com/Kai-Li-Solo-Dev/Zhiyilink)、[Zhiyienv](https://github.com/Kai-Li-Solo-Dev/Zhiyienv)、[Zhiyimail](https://github.com/Kai-Li-Solo-Dev/Zhiyimail) 並肩協作。
 
 ## 授權條款

@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from zhiyimap.units import capability_manifest_core as cmc
+
 import argparse
 import hashlib
 import json
@@ -239,8 +241,29 @@ def _scan_repo(repo: pathlib.Path, *, git_commits: int = 30) -> dict[str, object
     raw_signals.extend(gsc.parse_git_status_porcelain(status_txt, path_scopes))
     raw_signals.extend(gsc.parse_git_log_name_only(log_txt, path_scopes))
 
-    # Unit 8: Reconcile into canonical catalog
-    return rc.reconcile_catalog(raw_signals, repo_name=repo.name)
+    # Unit 8 + Unit 11: Reconcile into canonical catalog and attach capability manifest
+    catalog = rc.reconcile_catalog(raw_signals, repo_name=repo.name)
+    is_git_repo = _run_git(repo, ["rev-parse", "--is-inside-work-tree"]).strip() == "true"
+    is_shallow = (
+        _run_git(repo, ["rev-parse", "--is-shallow-repository"]).strip() == "true"
+        if is_git_repo
+        else False
+    )
+    commits_observed = log_txt.count(gsc.DEFAULT_COMMIT_DELIMITER) if is_git_repo else 0
+    git_total_commits: int | None = None
+    if is_git_repo:
+        total_raw = _run_git(repo, ["rev-list", "--count", "HEAD"]).strip()
+        if total_raw.isdigit():
+            git_total_commits = int(total_raw)
+    catalog["capabilities"] = cmc.build_capability_manifest(
+        git_available=is_git_repo,
+        git_shallow=is_shallow,
+        git_commits_requested=max(0, git_commits),
+        git_commits_observed=commits_observed,
+        git_total_commits=git_total_commits,
+        enabled_extractors=("build_ci", "decision_ledger", "env_contract", "git", "md", "py_ast"),
+    )
+    return catalog
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
@@ -270,13 +293,18 @@ def _cmd_list(args: argparse.Namespace) -> int:
 
 def _cmd_get(args: argparse.Namespace) -> int:
     catalog = json.loads(pathlib.Path(args.catalog).read_text(encoding="utf-8"))
-    result = cqc.query_facts(
-        catalog,
-        args.keys,
-        scope=args.scope,
-        path_prefix=args.path,
-        limit=args.limit,
-    )
+    try:
+        result = cqc.query_facts(
+            catalog,
+            args.keys,
+            scope=args.scope,
+            path_prefix=args.path,
+            limit=args.limit,
+            sort_by=args.sort,
+        )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     print(cqc.render_query_result(result, fmt=args.format))
     return 0
 
@@ -302,13 +330,58 @@ def _cmd_verify_report(args: argparse.Namespace) -> int:
     report_path = pathlib.Path(raw_report_path)
     raw_text = report_path.read_text(encoding="utf-8")
     report: str | dict[str, object] = json.loads(raw_text) if report_path.suffix == ".json" else raw_text
-    verdict = rvc.verify_report(catalog, report, require_all_core_conflicts=bool(args.require_all_conflicts))
+    try:
+        verdict = rvc.verify_report(
+            catalog,
+            report,
+            require_all_core_conflicts=bool(args.require_all_conflicts),
+            min_citations=args.min_citations,
+        )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     if args.format == "json":
         print(json.dumps(verdict.to_dict(), indent=2, ensure_ascii=False))
     else:
         print(verdict.summary)
     return 0 if verdict.passed else 1
 
+
+
+def _cmd_decide(args: argparse.Namespace) -> int:
+    repo = pathlib.Path(args.repo).resolve()
+    try:
+        rel_ref = spc.normalize_repo_path(args.source_ref)
+    except ValueError as exc:
+        print(f"error: invalid --source-ref: {exc}", file=sys.stderr)
+        return 2
+    target_file = repo / rel_ref
+    resolved_target = target_file.resolve()
+    if not resolved_target.is_relative_to(repo):
+        print(f"error: target file resolves outside repository: {rel_ref}", file=sys.stderr)
+        return 2
+    if not resolved_target.is_file():
+        print(f"error: target file not found: {rel_ref}", file=sys.stderr)
+        return 2
+    file_hash = hashlib.sha256(resolved_target.read_bytes()).hexdigest()[:12]
+    ledger_path = repo / ".intake-decisions.json"
+    existing_text = ledger_path.read_text(encoding="utf-8") if ledger_path.is_file() else None
+    try:
+        entry = dlc.build_decision_entry(
+            decision_id=args.decision_id,
+            action=args.action,
+            summary=args.summary,
+            targets={rel_ref: file_hash},
+            rationale=args.rationale,
+            decided_by="human",
+        )
+        merged = dlc.merge_decisions(existing_text, entry, overwrite=bool(args.overwrite))
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    ledger_path.write_text(merged, encoding="utf-8")
+    print(f"Recorded human decision {args.decision_id} ({args.action}) for {rel_ref}@{file_hash} -> {ledger_path}")
+    return 0
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="zhiyimap", description="Zhiyimap Deterministic Repository Map CLI")
@@ -333,6 +406,7 @@ def main(argv: list[str] | None = None) -> int:
     p_get.add_argument("--scope", choices=sorted(cqc.ALLOWED_SCOPES), default=None)
     p_get.add_argument("--path", default=None, help="Filter by path prefix")
     p_get.add_argument("--limit", type=int, default=cqc.DEFAULT_LIMIT)
+    p_get.add_argument("--sort", choices=["severity", "id"], default="severity")
     p_get.add_argument("--format", choices=["compact", "json"], default="compact")
     p_get.set_defaults(func=_cmd_get)
 
@@ -349,8 +423,19 @@ def main(argv: list[str] | None = None) -> int:
     p_ver.add_argument("--report", dest="report_opt", default=None, help="Path to AI-generated report (.md or .json)")
     p_ver.add_argument("--catalog", required=True, help="Path to catalog.json")
     p_ver.add_argument("--require-all-conflicts", action="store_true", help="Strict mode: fail if any core conflict is omitted")
+    p_ver.add_argument("--min-citations", type=int, default=1, help="Minimum valid citations required (default: 1; pass 0 to allow uncited reports)")
     p_ver.add_argument("--format", choices=["compact", "json"], default="compact")
     p_ver.set_defaults(func=_cmd_verify_report)
+
+    p_dec = sub.add_parser("decide", help="Record a human-signed decision in .intake-decisions.json")
+    p_dec.add_argument("decision_id", help="Unique decision identifier (e.g. DEC-001)")
+    p_dec.add_argument("action", choices=["waive", "accept", "defer"], help="Human decision action")
+    p_dec.add_argument("--source-ref", required=True, help="Repo-relative path to target file")
+    p_dec.add_argument("--summary", required=True, help="Concise human decision summary")
+    p_dec.add_argument("--rationale", default="", help="Optional decision rationale")
+    p_dec.add_argument("--repo", default=".", help="Path to target repository (default: .)")
+    p_dec.add_argument("--overwrite", action="store_true", help="Replace existing decision with the same ID")
+    p_dec.set_defaults(func=_cmd_decide)
 
     args = parser.parse_args(argv)
     return int(args.func(args))

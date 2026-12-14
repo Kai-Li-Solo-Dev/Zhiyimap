@@ -15,6 +15,9 @@ FACT_ID_PATTERN: str = (
     r"(?<![A-Za-z0-9_.:#-])[a-z_]+\.[a-z_]+:[0-9a-f]{12}(?:#[1-9][0-9]*)?(?![A-Za-z0-9_.:#-])"
 )
 _FACT_ID_RE: re.Pattern[str] = re.compile(FACT_ID_PATTERN)
+_BRACKETED_CITATION_RE: re.Pattern[str] = re.compile(
+    r"\[([a-z_]+\.[a-z_]+:[^\[\]\s]*)\]"
+)
 
 
 @dataclass(frozen=True)
@@ -25,6 +28,7 @@ class VerificationResult:
     hallucinated_fact_ids: tuple[str, ...]
     dropped_core_conflicts: tuple[str, ...]
     summary: str
+    malformed_citations: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -33,6 +37,7 @@ class VerificationResult:
             "valid_cited_fact_ids": list(self.valid_cited_fact_ids),
             "hallucinated_fact_ids": list(self.hallucinated_fact_ids),
             "dropped_core_conflicts": list(self.dropped_core_conflicts),
+            "malformed_citations": list(self.malformed_citations),
             "summary": self.summary,
         }
 
@@ -59,24 +64,35 @@ def verify_report(
     catalog: dict[str, object],
     report: str | dict[str, object],
     require_all_core_conflicts: bool = False,
+    *,
+    min_citations: int = 1,
 ) -> VerificationResult:
     if not isinstance(require_all_core_conflicts, bool):
         raise ValueError("require_all_core_conflicts must be a bool")
+    validated_min = _validate_min_citations(min_citations)
     if not isinstance(catalog, dict):
         raise ValueError("catalog must be a dict")
     facts_by_id = _validate_facts_by_id(catalog.get("facts_by_id"))
     required_core_conflicts = _collect_required_core_conflicts(facts_by_id, catalog)
     cited = extract_fact_ids_from_report(report)
-    known_ids = set(facts_by_id.keys())
-    valid_cited = tuple(fid for fid in cited if fid in known_ids)
-    hallucinated = tuple(fid for fid in cited if fid not in known_ids)
+    malformed = _extract_malformed_citations_from_report(report)
+    valid_cited, hallucinated = _partition_cited_ids(cited, set(facts_by_id.keys()))
     dropped = (
         tuple(sorted(required_core_conflicts - set(cited)))
         if require_all_core_conflicts
         else ()
     )
-    passed = (len(hallucinated) == 0) and (len(dropped) == 0)
-    summary = _build_summary(passed, valid_cited, hallucinated, dropped)
+    passed = all(
+        (
+            not hallucinated,
+            not dropped,
+            not malformed,
+            len(valid_cited) >= validated_min,
+        )
+    )
+    summary = _build_summary(
+        passed, valid_cited, hallucinated, dropped, malformed, validated_min
+    )
     return VerificationResult(
         passed=passed,
         cited_fact_ids=cited,
@@ -84,7 +100,62 @@ def verify_report(
         hallucinated_fact_ids=hallucinated,
         dropped_core_conflicts=dropped,
         summary=summary,
+        malformed_citations=malformed,
     )
+
+
+def _validate_min_citations(min_citations: object) -> int:
+    if isinstance(min_citations, bool) or not isinstance(min_citations, int):
+        raise ValueError("min_citations must be a non-negative int")
+    if min_citations < 0:
+        raise ValueError("min_citations must be >= 0")
+    return min_citations
+
+
+def _partition_cited_ids(
+    cited: tuple[str, ...],
+    known_ids: set[str],
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    valid_cited: list[str] = []
+    hallucinated: list[str] = []
+    for fid in cited:
+        if fid in known_ids:
+            valid_cited.append(fid)
+        else:
+            hallucinated.append(fid)
+    return tuple(valid_cited), tuple(hallucinated)
+
+
+def _extract_malformed_citations_from_report(
+    report: str | dict[str, object],
+) -> tuple[str, ...]:
+    found: set[str] = set()
+    if isinstance(report, str):
+        _scan_malformed_citations_in_text(report, found)
+        return tuple(sorted(found))
+    if not isinstance(report, dict):
+        raise ValueError("report must be a str or dict")
+    for key, val in report.items():
+        if key != "cited_fact_ids":
+            _collect_malformed_citations(val, found)
+    return tuple(sorted(found))
+
+
+def _collect_malformed_citations(value: object, found: set[str]) -> None:
+    if isinstance(value, str):
+        _scan_malformed_citations_in_text(value, found)
+    elif isinstance(value, dict):
+        for nested_val in value.values():
+            _collect_malformed_citations(nested_val, found)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _collect_malformed_citations(item, found)
+
+
+def _scan_malformed_citations_in_text(text: str, found: set[str]) -> None:
+    for match in _BRACKETED_CITATION_RE.finditer(text):
+        if _FACT_ID_RE.fullmatch(match.group(1)) is None:
+            found.add(match.group(0))
 
 
 def _extract_explicit_cited_ids(report: dict[str, object]) -> set[str]:
@@ -173,6 +244,8 @@ def _build_summary(
     valid_cited: tuple[str, ...],
     hallucinated: tuple[str, ...],
     dropped: tuple[str, ...],
+    malformed: tuple[str, ...],
+    min_citations: int,
 ) -> str:
     if passed:
         return (
@@ -187,5 +260,13 @@ def _build_summary(
     if dropped:
         reasons.append(
             f"{len(dropped)} dropped core conflict(s): {', '.join(dropped)}"
+        )
+    if malformed:
+        reasons.append(
+            f"{len(malformed)} malformed citation(s): {', '.join(malformed)}"
+        )
+    if len(valid_cited) < min_citations:
+        reasons.append(
+            f"insufficient citations: {len(valid_cited)} valid < minimum {min_citations}"
         )
     return f"FAIL: {'; '.join(reasons)}."
