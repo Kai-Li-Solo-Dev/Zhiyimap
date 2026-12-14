@@ -5,19 +5,19 @@
 
 [English](README.md) | 繁體中文
 
-**給人類與 AI Agent 的開工前專案地圖** —— 一套快速、確定性、核心零 LLM 的靜態掃描器，在你或 AI 打開任何一份原始碼檔案之前，先把整個程式碼庫索引成單一標準的 `catalog.json`。
+**給人類與 AI Agent 的確定性專案事實索引與引用驗證器** —— 一套核心零 LLM 的靜態掃描器，在你或 AI 打開任何一份原始碼檔案之前，先把整個程式碼庫索引成單一標準的 `catalog.json`。
 
-純 Python 3.11+ 標準函式庫實作，零第三方執行期依賴。可透過 CLI 獨立使用，也可搭配 Claude Code、Cursor、Codex、Gemini 或本地小模型使用。
+純 Python 3.11+ 標準函式庫實作，零第三方執行期依賴。可透過 CLI 獨立使用、掛進 CI 當作防幻覺閘門，或搭配 Claude Code、Cursor、Codex、Gemini 以及 **context 受限的本地模型** 使用。
 
 ![Zhiyimap 運作架構](docs/images/how-it-works.zh-TW.jpg)
 
 ## 為什麼需要 Zhiyimap？
 
-- **核心零 LLM、純 Python 標準函式庫** —— 輸出完全確定、掃描快速（在 76 至 463 個 `.py` 檔的真實專案上僅需 `0.47 s`–`2.14 s`，零第三方依賴）。
-- **按需拉取，不把整個專案塞進 context** —— 透過 `list`、`get`、`importers` 只拉取當下任務需要的 2–5 個切片（`--scope`、`--path`、`--limit`），省去盲目 grep 或一次載入數十個檔案的消耗。
+- **核心零 LLM、純 Python 標準函式庫** —— 輸出完全確定並附帶指紋（`fact_id` + `sha256[:12]`），掃描快速（在 76 至 463 個 `.py` 檔的真實專案上僅需 `0.47 s`–`2.14 s`，零第三方依賴）。
+- **按需拉取，大模型與本地模型都適用** —— 透過 `list`、`get`、`importers` 只拉取當下任務需要的 2–5 個切片（`--scope`、`--path`、`--limit`），省去盲目 grep 或硬塞數十個檔案。
 - **盲點顯性化（fail-closed `unknown`）** —— 非 Python 原始碼與可執行腳本（`.sh`、無副檔名的 `#!` 腳本、`.js`、`.rs` 等）以及動態 `os.environ[...]` 讀取都會明確標記為 `unknown`，不會靜默漏報；資料與快取檔（`.hypothesis`、`.jsonl`、`.mmd`、`.traj`）則自動保持乾淨無雜訊。
-- **一份索引，多種 Skill** —— 核心只收集客觀且附帶指紋的事實（`fact_id` + `sha256[:12]`）；切換 Skill（`SKILL_REPORT.md` vs `SKILL_TASK.md`）即可在不改動掃描器的前提下，於架構測繪與精準 PR / Bug 定位之間自由切換。
-- **零幻覺引用驗證** —— `verify-report` 會逐一核對 AI 撰寫簡報中的每一個 `[subcategory:fact_id]` 是否真實存在於 `catalog.json`（並可選擇加上 `--require-all-conflicts` 啟用嚴格合規稽核模式）。
+- **一份事實索引，任意工作流** —— 掃描器只收集客觀事實；切換 Skill（`SKILL_REPORT.md`、`SKILL_TASK.md`、`SKILL.md` 或自訂 Skill），同一份 `catalog.json` 就能拿來做架構測繪、PR / Bug 定位、新人 Onboarding 導覽、重構前風險審查，或多 Agent 權限隔離切片。
+- **零幻覺引用閘門（本機與 CI 皆可用）** —— `verify-report` 會逐一核對 AI 撰寫簡報中的每一個 `[subcategory:fact_id]` 是否真實存在於 `catalog.json`（並可選擇加上 `--require-all-conflicts` 啟用嚴格合規稽核）。因為快照具確定性，也能用標準工具（`diff`、`jq`）比對改碼前後的結構變化。
 
 ## 快速開始
 
@@ -41,7 +41,7 @@ zhiyimap get \
   git.cochange \
   --catalog catalog.json --scope core --limit 30
 
-# 4. 查詢模組的反向引用爆炸半徑（涵蓋直接、相對與函式內延遲匯入）
+# 4. 查詢模組的反向引用爆炸半徑（涵蓋直接、相對、函式內延遲匯入與 `from pkg import submod`）
 zhiyimap importers path/to/module.py --catalog catalog.json
 
 # 5. 驗證 AI 撰寫的簡報（預設：零幻覺 fact_id 檢查；exit 0 = PASS，1 = FAIL）
@@ -51,7 +51,9 @@ zhiyimap verify-report --catalog catalog.json --report report.md
 zhiyimap verify-report --catalog catalog.json --report report.md --require-all-conflicts
 ```
 
-### GitHub Action
+### GitHub Action（掃描＋引用驗證閘門）
+
+可用 `scan` 產出專案地圖，並搭配 `verify-report` 在 CI 攔截 AI 產出的 PR 或架構簡報中的幻覺引用：
 
 ```yaml
 - name: Build deterministic repo map
@@ -60,18 +62,33 @@ zhiyimap verify-report --catalog catalog.json --report report.md --require-all-c
     command: scan
     path: .
     out: .intake/catalog.json
+
+- name: Verify AI-generated brief against catalog
+  uses: Kai-Li-Solo-Dev/Zhiyimap@v2.1.0
+  with:
+    command: verify-report
+    out: .intake/catalog.json  # 要驗證的 catalog 路徑
+    report: .intake/pr-brief.md
+    require-all-conflicts: 'false'
 ```
 
 ## 掃描涵蓋層級
 
+### 所有專案皆適用（語言無關的通用層）
+
 | 層級 | 掃描內容 |
 |---|---|
-| **Python AST** | 模組清冊、公開 API 符號、直接／相對／函式內延遲匯入、循環複雜度熱點（`CC`）、未被引用之核心模組（已排除 `__main__.py` 與核心內部互相匯入之樞紐模組） |
-| **環境變數與部署** | Python（`os.getenv` / `os.environ`）、`.env*`（將 `.env.example`/`.sample`/`.template` 中的空白值視為未設定佔位符）、`Dockerfile*`，以及 Shell 腳本（`.sh`/`.bash`/`.zsh`，排除腳本區域變數與裸 `$VAR` 讀取造成的預設值誤判） |
+| **環境變數與部署** | `.env*`（將 `.env.example`/`.sample`/`.template` 中的空白值視為未設定佔位符）、`Dockerfile*`、Shell 腳本（`.sh`/`.bash`/`.zsh`，排除腳本區域變數與裸 `$VAR` 讀取造成的預設值誤判），以及 Python 原始碼中的 `os.getenv` / `os.environ` |
 | **建置與 CI** | `pyproject.toml`（支援 PEP 735 `[dependency-groups]`）、`Cargo.toml`、`.github/workflows/*.yml`，以及宣告清單與 CI 執行工具之間的漂移比對 |
 | **Git 歷史** | 工作目錄狀態、近期提交變動頻率（`git.churn`）、歷史共同變動檔案對（`git.cochange`，Jaccard 相似度） |
 | **文件與規格** | Markdown 標題結構、內部連結解析、行內程式碼符號、規範檔案（`AGENTS.md`、`SKILL.md`），以及具指紋驗證的 `.intake-decisions.json` |
 | **跨語言盲點** | 透過明確的程式碼／腳本副檔名表（`.sh`、`.rs`、`.ts`、`.js`、`.go`、`.java`、`.c`/`.cpp` 等）與無副檔名 `#!` shebang 偵測，將未解析檔案顯性標記為 `hotspots.unparseable` |
+
+### 深度 AST 層（Python）
+
+| 層級 | 掃描內容 |
+|---|---|
+| **Python AST** | 模組清冊、公開 API 符號、直接／相對／函式內延遲匯入、分層解析 `from pkg import submod`（v2.1+）、循環複雜度熱點（`CC`）、未被引用之核心模組（已排除 `__main__.py` 與核心內部互相匯入之樞紐模組） |
 
 ### 尚未支援的情況
 
@@ -80,8 +97,8 @@ zhiyimap verify-report --catalog catalog.json --report report.md --require-all-c
 | 情境 | 範例 | 你會看到什麼 |
 |---|---|---|
 | 動態字串表載入與外掛註冊 | `symbol_by_name("celery.backends.rpc:RPCBackend")` | `importers` 對動態載入模組會顯示 `0` 個靜態引用者；判定死碼前請先人工確認。 |
-| 子模組別名匯入（`from pkg import submod`） | `from units import catalog_query_core` | 會記錄於父套件 `pkg` 而非 `pkg.submod`；直接的 `from pkg.submod import ...` 與 `import pkg.submod` 皆可完整追蹤。 |
-| 非 Python 語言的 AST 解析 | `.sh`、`.ts`、`.rs`、`.go`、無副檔名 `#!` 腳本 | 以 fail-closed 方式列於 `hotspots.unparseable`（`status="unknown"`）；`.sh`/`.bash`/`.zsh` 仍會提取環境變數。 |
+| 父套件整體匯入與萬用字元匯入 | `import pkg`、`from pkg import *` | 會另外列為未確認候選者而非已確認引用者；明確的 `from pkg import submod`、`from pkg.submod import ...` 與 `import pkg.submod` 皆已直接追蹤。 |
+| 非 Python 語言的 AST 解析 | `.sh`、`.ts`、`.rs`、`.go`、無副檔名 `#!` 腳本 | 以 fail-closed 方式列於 `hotspots.unparseable`（`status="unknown"`）；`.sh`/`.bash`/`.zsh` 仍會提取環境變數，且 Git / CI / 文件層照常全庫運作。 |
 | 執行期與跨服務追蹤 | 微服務 RPC、資料庫 schema、Feature flags、線上流量 | 超出單一程式碼庫靜態勘查範圍。 |
 | 未於 `pyproject.toml` 宣告依賴的舊式建置檔 | `setup.py`、`tox.ini` | 若設定檔未於 `pyproject.toml` 或 `Cargo.toml` 列出依賴，`build_ci.dependencies` 會顯示 `0` 個宣告工具。 |
 
@@ -96,6 +113,8 @@ zhiyimap verify-report --catalog catalog.json --report report.md --require-all-c
 | [SKILL_REPORT.zh-TW.md](SKILL_REPORT.zh-TW.md) | 架構總覽、逆向繪製 `structure_map`、風險簡報 | *「請先掃描這個專案，在不直接讀原始碼的前提下，產出一份架構地圖、核心樞紐模組、主要風險與盲點簡報。」* |
 | [SKILL_TASK.zh-TW.md](SKILL_TASK.zh-TW.md) | PR 審查、Bug 定位、變更爆炸半徑檢查 | *「幫我定位為什麼短生命週期執行緒的 RPC 回覆會逾時——先查 catalog，再只開啟最少量的必要檔案。」* |
 | [SKILL.md](SKILL.md) | 嚴格全庫合規稽核（搭配 `--require-all-conflicts`） | *「產出一份涵蓋所有 core 衝突的完整盲點簡報，並以 fail-closed 模式完成驗證。」* |
+
+由於 `catalog.json` 本身是中立且可按條件查詢的事實索引，你也可以在同一份索引上自訂 Skill —— 例如新人 Onboarding 導覽、重構前影響面審查、環境變數與 CI 稽核，或多 Agent 流程中的最小權限切片分工。
 
 ## 選用設定檔（`.intake-scope.json`）
 
@@ -126,7 +145,7 @@ zhiyimap verify-report --catalog catalog.json --report report.md --require-all-c
 ## 架構與測試
 
 - **`zhiyimap/units/` 下 10 個純標準函式庫核心**（零 I/O、AST McCabe `CC <= 9`，硬上限 `<= 10`）＋ **1 個薄 CLI I/O 外殼**（`zhiyimap/cli.py`，並保留 `intake.py` 相容入口）。
-- **908 項單元測試**覆蓋全部 10 個核心（`pytest tests/` 執行時間 `<1 s`）。
+- **949 項單元測試**覆蓋全部 10 個核心（`pytest tests/` 執行時間 `~1 s`）。
 - 同屬 [Zhiyi](https://github.com/Kai-Li-Solo-Dev/Zhiyi) 工具鏈，與 [Zhiyilink](https://github.com/Kai-Li-Solo-Dev/Zhiyilink)、[Zhiyienv](https://github.com/Kai-Li-Solo-Dev/Zhiyienv)、[Zhiyimail](https://github.com/Kai-Li-Solo-Dev/Zhiyimail) 並肩協作。
 
 ## 授權條款

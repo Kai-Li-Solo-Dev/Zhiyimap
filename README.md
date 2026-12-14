@@ -5,19 +5,19 @@
 
 English | [繁體中文](README.zh-TW.md)
 
-**Pre-work repository map for humans and AI agents** — a fast, deterministic, zero-LLM static scanner that indexes a repository into one canonical `catalog.json` before you or your agent open a single source file.
+**Deterministic repository fact index and citation verifier for humans and AI agents** — a zero-LLM static scanner that turns a repository into one canonical `catalog.json` before you or your agent open a single source file.
 
-Pure Python 3.11+, zero runtime dependencies. Works standalone from the CLI or paired with Claude Code, Cursor, Codex, Gemini, or local small models.
+Pure Python 3.11+, zero runtime dependencies. Works standalone from the CLI, in CI as a hallucination gate, or paired with Claude Code, Cursor, Codex, Gemini, and **context-constrained local models**.
 
 ![How Zhiyimap Works](docs/images/how-it-works.jpg)
 
 ## Why Zhiyimap?
 
-- **Zero LLM in the core, pure Python stdlib** — deterministic output, fast scans (`0.47 s`–`2.14 s` on real repositories from 76 to 463 `.py` files, `0` third-party dependencies).
-- **Selective pull, not a context dump** — `list`, `get`, and `importers` let you or your agent pull only the 2–5 slices needed (`--scope`, `--path`, `--limit`) instead of grepping or stuffing dozens of files into context.
+- **Zero LLM in the core, pure Python stdlib** — deterministic, fingerprinted output (`fact_id` + `sha256[:12]`), fast scans (`0.47 s`–`2.14 s` on real repositories from 76 to 463 `.py` files, `0` third-party dependencies).
+- **Selective pull for both frontier and local models** — `list`, `get`, and `importers` pull only the 2–5 slices needed (`--scope`, `--path`, `--limit`) instead of grepping blindly or stuffing dozens of files into context.
 - **Explicit blind spots (fail-closed `unknown`)** — non-Python source files and executable scripts (`.sh`, extensionless `#!` scripts, `.js`, `.rs`, etc.) plus dynamic `os.environ[...]` lookups are surfaced explicitly as `unknown` instead of silently disappearing, while data and cache files (`.hypothesis`, `.jsonl`, `.mmd`, `.traj`) stay noise-free.
-- **One catalog, multiple Skills** — the core collects neutral, fingerprinted facts (`fact_id` + `sha256[:12]`); swapping the Skill (`SKILL_REPORT.md` vs `SKILL_TASK.md`) switches between architecture mapping and targeted PR/bug localization without touching the scanner.
-- **0-hallucination citation verification** — `verify-report` checks every `[subcategory:fact_id]` cited in an AI-written brief against `catalog.json` (with opt-in `--require-all-conflicts` for strict compliance audits).
+- **One fact index, any workflow** — the scanner collects neutral facts; swapping the Skill (`SKILL_REPORT.md`, `SKILL_TASK.md`, `SKILL.md`, or your own) turns the same `catalog.json` into architecture orientation, PR/bug localization, onboarding guides, pre-refactor risk checks, or least-privilege slices for multi-agent setups.
+- **0-hallucination citation gate (local & CI)** — `verify-report` checks every `[subcategory:fact_id]` cited in an AI-written brief against `catalog.json` (with opt-in `--require-all-conflicts` for strict audits). Because catalogs are deterministic, before/after snapshots can be diffed with standard tools (`diff`, `jq`) across changes.
 
 ## Quick Start
 
@@ -41,7 +41,7 @@ zhiyimap get \
   git.cochange \
   --catalog catalog.json --scope core --limit 30
 
-# 4. Check reverse-import blast radius (direct, relative, and function-local lazy imports)
+# 4. Check reverse-import blast radius (direct, relative, function-local lazy, and `from pkg import submod`)
 zhiyimap importers path/to/module.py --catalog catalog.json
 
 # 5. Verify an AI-written brief (default: 0 hallucinated fact_ids; exit 0 = PASS, 1 = FAIL)
@@ -51,7 +51,9 @@ zhiyimap verify-report --catalog catalog.json --report report.md
 zhiyimap verify-report --catalog catalog.json --report report.md --require-all-conflicts
 ```
 
-### GitHub Action
+### GitHub Action (Scan + Citation Gate)
+
+Run `scan` to produce the repo map, and optionally pair it with `verify-report` to block hallucinated citations in AI-generated PR or architecture briefs:
 
 ```yaml
 - name: Build deterministic repo map
@@ -60,18 +62,33 @@ zhiyimap verify-report --catalog catalog.json --report report.md --require-all-c
     command: scan
     path: .
     out: .intake/catalog.json
+
+- name: Verify AI-generated brief against catalog
+  uses: Kai-Li-Solo-Dev/Zhiyimap@v2.1.0
+  with:
+    command: verify-report
+    out: .intake/catalog.json  # catalog to verify against
+    report: .intake/pr-brief.md
+    require-all-conflicts: 'false'
 ```
 
 ## What It Scans
 
+### Works on any repository (language-agnostic)
+
 | Layer | Coverage |
 |---|---|
-| **Python AST** | Module inventory, public API symbols, direct/relative/function-local lazy imports, cyclomatic complexity hotspots (`CC`), unreferenced core modules (excluding `__main__.py` and core-imported hubs) |
-| **Env & Deploy** | Python (`os.getenv` / `os.environ`), `.env*` (treating `.env.example`/`.sample`/`.template` blanks as unset placeholders), `Dockerfile*`, and Shell scripts (`.sh`/`.bash`/`.zsh`, excluding script-local vars and bare `$VAR` reads from false default conflicts) |
+| **Env & Deploy** | `.env*` (treating `.env.example`/`.sample`/`.template` blanks as unset placeholders), `Dockerfile*`, Shell scripts (`.sh`/`.bash`/`.zsh`, excluding script-local vars and bare `$VAR` reads from false default conflicts), plus `os.getenv` / `os.environ` in Python sources |
 | **Build & CI** | `pyproject.toml` (including PEP 735 `[dependency-groups]`), `Cargo.toml`, `.github/workflows/*.yml`, manifest-vs-CI tool drift |
 | **Git History** | Working tree status, recent commit churn (`git.churn`), historical co-changing file pairs (`git.cochange`, Jaccard similarity) |
 | **Docs & Specs** | Markdown headings, internal link resolution, inline code symbols, constraint files (`AGENTS.md`, `SKILL.md`), and fingerprint-validated `.intake-decisions.json` |
 | **Polyglot Blind Spots** | Explicit code/script suffix table (`.sh`, `.rs`, `.ts`, `.js`, `.go`, `.java`, `.c`/`.cpp`, etc.) + `#!` shebang detection for extensionless scripts surfaced as `hotspots.unparseable` |
+
+### Deep AST layer (Python)
+
+| Layer | Coverage |
+|---|---|
+| **Python AST** | Module inventory, public API symbols, direct/relative/function-local lazy imports, layered `from pkg import submod` resolution (v2.1+), cyclomatic complexity hotspots (`CC`), unreferenced core modules (excluding `__main__.py` and core-imported hubs) |
 
 ### Not yet supported
 
@@ -80,8 +97,8 @@ These cases are outside what Zhiyimap resolves statically today. None of them si
 | Case | Example | What you see |
 |---|---|---|
 | Dynamic string-table loaders & plugin registries | `symbol_by_name("celery.backends.rpc:RPCBackend")` | `importers` reports `0` static importers for dynamically loaded modules; verify before assuming dead code. |
-| Submodule alias imports (`from pkg import submod`) | `from units import catalog_query_core` | Recorded under parent `pkg` rather than `pkg.submod`; direct `from pkg.submod import ...` and `import pkg.submod` are tracked. |
-| Non-Python AST analysis | `.sh`, `.ts`, `.rs`, `.go`, extensionless `#!` scripts | Surfaced fail-closed under `hotspots.unparseable` (`status="unknown"`); `.sh`/`.bash`/`.zsh` still extract env vars. |
+| Parent-package & wildcard imports | `import pkg`, `from pkg import *` | Surfaced separately as unconfirmed candidates rather than confirmed submodule importers; confirmed `from pkg import submod`, `from pkg.submod import ...`, and `import pkg.submod` are tracked directly. |
+| Non-Python AST analysis | `.sh`, `.ts`, `.rs`, `.go`, extensionless `#!` scripts | Surfaced fail-closed under `hotspots.unparseable` (`status="unknown"`); `.sh`/`.bash`/`.zsh` still extract env vars, and Git/CI/Docs layers still run repo-wide. |
 | Runtime & cross-service tracing | Microservice RPCs, DB schemas, feature flags, live traffic | Out of scope for single-repo static reconnaissance. |
 | Legacy build configs without `pyproject.toml` deps | `setup.py`, `tox.ini` | `build_ci.dependencies` reports `0` declared tools for manifests that do not list dependencies in `pyproject.toml` or `Cargo.toml`. |
 
@@ -96,6 +113,8 @@ Copy a task-matched Skill into your agent's skills/instructions directory:
 | [SKILL_REPORT.md](SKILL_REPORT.md) | Architecture orientation, reverse-mapping `structure_map`, risk brief | *"Scan this repo and give me an architecture map, key hub modules, top risks, and blind spots without reading source files."* |
 | [SKILL_TASK.md](SKILL_TASK.md) | PR review, bug localization, blast-radius check | *"Locate why RPC replies time out on short-lived threads—query the catalog first and open only the minimal files needed."* |
 | [SKILL.md](SKILL.md) | Strict full-repo compliance audit (with `--require-all-conflicts`) | *"Produce a full blind-spot brief covering every core conflict and verify it fail-closed."* |
+
+Because `catalog.json` is neutral and queryable, you can also author custom Skills on top of the same index—for example, onboarding walkthroughs, pre-refactor blast-radius checks, env/CI audits, or multi-agent pipelines where one agent only receives scoped slices while another audits citations.
 
 ## Optional Configuration (`.intake-scope.json`)
 
@@ -126,7 +145,7 @@ Copy a task-matched Skill into your agent's skills/instructions directory:
 ## Architecture & Tests
 
 - **10 pure stdlib cores** under `zhiyimap/units/` (zero I/O, AST McCabe `CC <= 9`, hard cap `<= 10`) + **1 thin I/O CLI shell** (`zhiyimap/cli.py`, with `intake.py` wrapper).
-- **908 unit tests** across all 10 cores (`pytest tests/` completes in `<1 s`).
+- **949 unit tests** across all 10 cores (`pytest tests/` completes in `~1 s`).
 - Part of the [Zhiyi](https://github.com/Kai-Li-Solo-Dev/Zhiyi) toolchain alongside [Zhiyilink](https://github.com/Kai-Li-Solo-Dev/Zhiyilink), [Zhiyienv](https://github.com/Kai-Li-Solo-Dev/Zhiyienv), and [Zhiyimail](https://github.com/Kai-Li-Solo-Dev/Zhiyimail).
 
 ## License
