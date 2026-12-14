@@ -55,7 +55,7 @@ zhiyimap verify-report --catalog catalog.json --report report.md --require-all-c
 
 ```yaml
 - name: Build deterministic repo map
-  uses: Kai-Li-Solo-Dev/Zhiyimap@v2.0.0
+  uses: Kai-Li-Solo-Dev/Zhiyimap@v2.1.0
   with:
     command: scan
     path: .
