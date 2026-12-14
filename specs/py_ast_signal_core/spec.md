@@ -90,3 +90,23 @@ Same 9-field raw-signal schema as Unit 2 (no `fact_id`, no `sha256`):
 - **Exempt entry-point files**: Any core path whose basename is `"__main__.py"` MUST NOT be flagged as unreferenced.
 - **Core-importer awareness**: Combine `effective_refs = all_test_refs | core_imported_modules` when checking whether a core module (by dotted module name, stem, or CLI entrypoint mapping) is referenced. A core module that is imported by other core modules (e.g., `legacy.py` or `utils/log.py`) is objectively referenced and MUST NOT be falsely labeled unreferenced.
 - Keep AST McCabe `CC <= 8` for every function/helper.
+
+## v2.1 Addendum — Pure Single-File Import Syntax Details
+- **Strict Single-File Purity**: Unit 3 remains strictly single-file with zero global repo state. Do **NOT** introduce `known_modules` or `build_known_modules` into `py_ast_signal_core`.
+- **Signature**: Update `extract_source_signals` to add a keyword-only boolean parameter (preserving existing v2.0 parameter names and defaults for full backward compatibility):
+  `extract_source_signals(rel_path: str, scope: str, content: str, complexity_threshold: int = DEFAULT_COMPLEXITY_THRESHOLD, *, include_import_details: bool = False) -> tuple[RawSignal, ...]`
+  - **Fail-closed validation**: Validate upfront alongside `rel_path`, `scope`, `content`, and `complexity_threshold` (before non-Python or `ast.parse` handling):
+    `if not isinstance(include_import_details, bool): raise ValueError("include_import_details must be a bool")`.
+- **Zero `fact_id` Churn & Zero Relative-Import Regressions**:
+  - `data["imports"]`, `summary`, `join_keys`, and `raw_fingerprint_input` on `interfaces.imports` MUST remain **100% identical to v2.0** regardless of whether `include_import_details` is `False` or `True`.
+  - The signal emission guard remains `if imports:` (so files containing only `from . import *`, top-level or lazy, still emit no `interfaces.imports` signal, matching v2.0).
+  - When `include_import_details=False` (default): `data == {"imports": sorted_imports}` (100% v2.0 parity).
+- **Pure Syntax-Level Details (`include_import_details=True`)**:
+  - When `imports` is non-empty and `include_import_details=True`, `interfaces.imports` `data` contains:
+    - `"imports": sorted_imports` — exact v2.0 sorted unique module list.
+    - `"direct_imports": sorted_direct_imports` — sorted unique `list[str]` of module names (`alias.name`, ignoring `as` aliases) from `ast.Import` statements **only** across `ast.walk(tree)` (never `ast.ImportFrom`).
+    - `"from_imports": sorted_from_imports` — `dict[str, list[str]]` sorted by key, mapping each resolved `base` to a sorted unique `list[str]` of `alias.name` values (including `"*"`, ignoring `as` aliases) from `ast.ImportFrom` statements across `ast.walk(tree)`:
+      - For `node.level == 0`: `base = node.module or ""`.
+      - For `node.level > 0`: `base = resolve_relative_import(rel_path, node.level, node.module)`.
+      - Include `(base, alias.name)` **only** when `bool(base) and not base.startswith(".")` (so empty, dot-only, or root-escaped bases such as `"."`, `".."`, `"..."`, or `"...x"` never appear as keys in `from_imports`, while `data["imports"]` still preserves exact v2.0 records).
+- **Invariants**: Stdlib-only (`ast`, `dataclasses`, `re`), zero I/O, and every function/helper strictly at AST McCabe `CC <= 8`.

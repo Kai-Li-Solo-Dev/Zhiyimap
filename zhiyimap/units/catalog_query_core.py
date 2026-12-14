@@ -11,6 +11,7 @@ _REQUIRED_RESULT_KEYS: frozenset[str] = frozenset(
     {"keys", "total_matched", "returned", "truncated", "facts"}
 )
 _IMPORTS_SUBCATEGORY: str = "interfaces.imports"
+_MODULES_SUBCATEGORY: str = "interfaces.modules"
 
 
 def _validate_subcategory_entry(subcat: object, facts: object) -> None:
@@ -233,6 +234,45 @@ def _normalize_import_target(target: object) -> str:
     return target_dotted
 
 
+def _compute_strict_ancestors(dotted: str) -> tuple[str, ...]:
+    parts = dotted.split(".")
+    if len(parts) <= 1:
+        return ()
+    return tuple(".".join(parts[:i]) for i in range(1, len(parts)))
+
+
+def _add_module_and_ancestors(dotted: str, known: set[str]) -> None:
+    known.add(dotted)
+    known.update(_compute_strict_ancestors(dotted))
+
+
+def _source_ref_to_module(source_ref: object) -> str | None:
+    if not isinstance(source_ref, str):
+        return None
+    cleaned = _strip_leading_path_prefix(source_ref.strip())
+    if not cleaned.endswith(".py"):
+        return None
+    dotted = _strip_py_suffix(cleaned)
+    if not dotted or "" in dotted.split("."):
+        return None
+    return dotted
+
+
+def _derive_known_modules(
+    subcategories: dict[str, list[dict[str, object]]],
+) -> frozenset[str]:
+    known: set[str] = set()
+    for subcat in (_MODULES_SUBCATEGORY, _IMPORTS_SUBCATEGORY):
+        for fact in subcategories.get(subcat, []):
+            dotted = _source_ref_to_module(fact.get("source_ref"))
+            if dotted is None:
+                continue
+            _add_module_and_ancestors(dotted, known)
+            if dotted.startswith("src."):
+                _add_module_and_ancestors(dotted[4:], known)
+    return frozenset(known)
+
+
 def _import_matches(imp: object, target_dotted: str, prefix: str) -> bool:
     return isinstance(imp, str) and (imp == target_dotted or imp.startswith(prefix))
 
@@ -251,19 +291,133 @@ def _fact_imports_target(fact: dict[str, object], target_dotted: str) -> bool:
     return False
 
 
+def _from_imports_has(data: dict[str, object], base: str, name: str) -> bool:
+    from_imports = data.get("from_imports")
+    if not isinstance(from_imports, dict):
+        return False
+    names = from_imports.get(base)
+    return isinstance(names, (list, tuple)) and name in names
+
+
+def _has_any_in_seq(seq: object, targets: tuple[str, ...]) -> bool:
+    if not isinstance(seq, (list, tuple)):
+        return False
+    for item in seq:
+        if isinstance(item, str) and item in targets:
+            return True
+    return False
+
+
+def _is_confirmed_importer(
+    fact: dict[str, object],
+    target_dotted: str,
+    known_modules: frozenset[str],
+) -> bool:
+    if _fact_imports_target(fact, target_dotted):
+        return True
+    if "." not in target_dotted or target_dotted not in known_modules:
+        return False
+    data = fact.get("data")
+    if not isinstance(data, dict):
+        return False
+    parent, leaf = target_dotted.rsplit(".", 1)
+    return _from_imports_has(data, parent, leaf)
+
+
+def _matches_ancestor_direct_or_from(
+    data: dict[str, object],
+    ancestors: tuple[str, ...],
+) -> bool:
+    if _has_any_in_seq(data.get("direct_imports"), ancestors):
+        return True
+    for anc in ancestors:
+        if "." not in anc:
+            continue
+        grand, pkg = anc.rsplit(".", 1)
+        if _from_imports_has(data, grand, pkg):
+            return True
+    return False
+
+
+def _matches_ancestor_wildcard(
+    data: dict[str, object],
+    ancestors: tuple[str, ...],
+) -> bool:
+    for anc in ancestors:
+        if _from_imports_has(data, anc, "*"):
+            return True
+    return False
+
+
+def _is_parent_candidate(
+    fact: dict[str, object],
+    target_dotted: str,
+    ancestors: tuple[str, ...],
+) -> bool:
+    data = fact.get("data")
+    if not isinstance(data, dict):
+        return False
+    parent, leaf = target_dotted.rsplit(".", 1)
+    if _from_imports_has(data, parent, leaf):
+        return True
+    if _matches_ancestor_direct_or_from(data, ancestors):
+        return True
+    if _matches_ancestor_wildcard(data, ancestors):
+        return True
+    return data.get("from_imports") is None and _has_any_in_seq(
+        data.get("imports"), ancestors
+    )
+
+
+def _is_already_confirmed(
+    fact: dict[str, object],
+    confirmed_ids: set[object],
+    confirmed_obj_ids: set[int],
+) -> bool:
+    if id(fact) in confirmed_obj_ids:
+        return True
+    fact_id = fact.get("fact_id")
+    return fact_id is not None and fact_id in confirmed_ids
+
+
 def _collect_importers(
     facts: list[dict[str, object]],
     target_dotted: str,
     scope: str | None,
-) -> list[dict[str, object]]:
+    known_modules: frozenset[str],
+) -> tuple[list[dict[str, object]], set[object], set[int]]:
     matched: list[dict[str, object]] = []
+    confirmed_ids: set[object] = set()
+    confirmed_obj_ids: set[int] = set()
+    for fact in facts:
+        if scope is not None and fact.get("scope") != scope:
+            continue
+        if _is_confirmed_importer(fact, target_dotted, known_modules):
+            _append_unique_fact(fact, confirmed_ids, matched)
+            confirmed_obj_ids.add(id(fact))
+    return matched, confirmed_ids, confirmed_obj_ids
+
+
+def _collect_parent_candidates(
+    facts: list[dict[str, object]],
+    target_dotted: str,
+    scope: str | None,
+    confirmed_ids: set[object],
+    confirmed_obj_ids: set[int],
+) -> list[dict[str, object]]:
+    if "." not in target_dotted:
+        return []
+    ancestors = _compute_strict_ancestors(target_dotted)
+    candidates: list[dict[str, object]] = []
     seen_ids: set[object] = set()
     for fact in facts:
         if scope is not None and fact.get("scope") != scope:
             continue
-        if _fact_imports_target(fact, target_dotted):
-            _append_unique_fact(fact, seen_ids, matched)
-    return matched
+        if _is_already_confirmed(fact, confirmed_ids, confirmed_obj_ids):
+            continue
+        if _is_parent_candidate(fact, target_dotted, ancestors):
+            _append_unique_fact(fact, seen_ids, candidates)
+    return candidates
 
 
 def find_importers(
@@ -277,11 +431,17 @@ def find_importers(
     target_dotted = _normalize_import_target(target)
     _validate_scope(scope)
     _validate_limit(limit)
+    known_modules = _derive_known_modules(subcategories)
     import_facts = subcategories.get(_IMPORTS_SUBCATEGORY, [])
-    matched = _collect_importers(import_facts, target_dotted, scope)
+    matched, confirmed_ids, confirmed_obj_ids = _collect_importers(
+        import_facts, target_dotted, scope, known_modules
+    )
+    all_pc = _collect_parent_candidates(
+        import_facts, target_dotted, scope, confirmed_ids, confirmed_obj_ids
+    )
     total_matched = len(matched)
     facts = matched[:limit]
-    return {
+    result: dict[str, object] = {
         "keys": [_IMPORTS_SUBCATEGORY],
         "scope": scope,
         "path_prefix": target_dotted,
@@ -290,6 +450,37 @@ def find_importers(
         "truncated": total_matched > limit,
         "facts": facts,
     }
+    if all_pc:
+        pc_sliced = all_pc[:limit]
+        result["parent_candidates"] = pc_sliced
+        result["parent_candidates_total"] = len(all_pc)
+        result["parent_candidates_returned"] = len(pc_sliced)
+        result["parent_candidates_truncated"] = len(all_pc) > limit
+    return result
+
+
+def _validate_non_negative_int(value: object, name: str) -> None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"result['{name}'] must be an int >= 0")
+
+
+def _validate_parent_candidates_fields(result: dict[str, object]) -> None:
+    if "parent_candidates" in result and not isinstance(
+        result["parent_candidates"], list
+    ):
+        raise ValueError("result['parent_candidates'] must be a list")
+    if "parent_candidates_total" in result:
+        _validate_non_negative_int(
+            result["parent_candidates_total"], "parent_candidates_total"
+        )
+    if "parent_candidates_returned" in result:
+        _validate_non_negative_int(
+            result["parent_candidates_returned"], "parent_candidates_returned"
+        )
+    if "parent_candidates_truncated" in result and not isinstance(
+        result["parent_candidates_truncated"], bool
+    ):
+        raise ValueError("result['parent_candidates_truncated'] must be a bool")
 
 
 def _validate_query_result(result: object) -> None:
@@ -301,6 +492,7 @@ def _validate_query_result(result: object) -> None:
         raise ValueError("result['facts'] must be a list")
     if not isinstance(result["keys"], (list, tuple)):
         raise ValueError("result['keys'] must be a list or tuple")
+    _validate_parent_candidates_fields(result)
 
 
 def _render_compact_header(result: dict[str, object]) -> str:
@@ -327,6 +519,26 @@ def _format_fact_line(fact: dict[str, object]) -> str:
     return f"- [{fact_id}] ({scope}|{status}) {source_ref}: {summary}"
 
 
+def _render_parent_candidates_lines(result: dict[str, object]) -> list[str]:
+    candidates = result.get("parent_candidates")
+    if not candidates:
+        return []
+    pc_total = result.get("parent_candidates_total", len(candidates))  # type: ignore[arg-type]
+    pc_returned = result.get("parent_candidates_returned", len(candidates))  # type: ignore[arg-type]
+    pc_truncated = result.get("parent_candidates_truncated", False)
+    lines = [
+        f"Parent-package candidates (unconfirmed): matched={pc_total} returned={pc_returned}"
+    ]
+    for fact in candidates:  # type: ignore[union-attr]
+        lines.append(_format_fact_line(fact))
+    if pc_truncated:
+        remaining = pc_total - pc_returned  # type: ignore[operator]
+        lines.append(
+            f"... parent_candidates truncated ({remaining} more; increase --limit)"
+        )
+    return lines
+
+
 def _render_compact(result: dict[str, object]) -> str:
     lines = [_render_compact_header(result)]
     if result["returned"] == 0:
@@ -339,6 +551,7 @@ def _render_compact(result: dict[str, object]) -> str:
         lines.append(
             f"... truncated ({remaining} more; increase --limit or narrow --path)"
         )
+    lines.extend(_render_parent_candidates_lines(result))
     return "\n".join(lines)
 
 
