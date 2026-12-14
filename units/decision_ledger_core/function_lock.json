@@ -1,0 +1,44 @@
+[
+  {
+    "name": "inventory_constraint_files",
+    "visibility": "public",
+    "cc": 5,
+    "nesting": 2,
+    "lines": 20
+  },
+  {
+    "name": "validate_decision_ledger",
+    "visibility": "public",
+    "cc": 5,
+    "nesting": 2,
+    "lines": 24
+  },
+  {
+    "name": "build_decision_entry",
+    "visibility": "public",
+    "cc": 5,
+    "nesting": 2,
+    "lines": 22
+  },
+  {
+    "name": "merge_decisions",
+    "visibility": "public",
+    "cc": 5,
+    "nesting": 2,
+    "lines": 22
+  },
+  {
+    "name": "_validate_writeback_entry",
+    "visibility": "helper",
+    "cc": 6,
+    "nesting": 2,
+    "lines": 20
+  },
+  {
+    "name": "_load_existing_decisions",
+    "visibility": "helper",
+    "cc": 5,
+    "nesting": 2,
+    "lines": 20
+  }
+]

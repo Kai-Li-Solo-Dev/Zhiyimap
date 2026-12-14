@@ -1442,3 +1442,40 @@ def test_v21_render_query_result_invalid_parent_candidates_raises_value_error(
         render_query_result(base, fmt="compact")
     with pytest.raises(ValueError):
         render_query_result(base, fmt="json")
+
+
+def test_v22_severity_sorting_before_limit() -> None:
+    cat: dict[str, object] = {
+        "subcategories": {
+            "hotspots.complexity": [
+                {"fact_id": "hotspots.complexity:000000000001", "scope": "core", "source_ref": "a.py", "summary": "low", "data": {"cc": 11}},
+                {"fact_id": "hotspots.complexity:000000000002", "scope": "core", "source_ref": "b.py", "summary": "high", "data": {"cc": 40}},
+                {"fact_id": "hotspots.complexity:000000000003", "scope": "core", "source_ref": "c.py", "summary": "mid", "data": {"cc": 20}},
+            ],
+            "git.churn": [
+                {"fact_id": "git.churn:000000000001", "scope": "core", "source_ref": "a.py", "summary": "low", "data": {"commits": 2}},
+                {"fact_id": "git.churn:000000000002", "scope": "core", "source_ref": "b.py", "summary": "high", "data": {"commits": 9}},
+            ],
+            "git.cochange": [
+                {"fact_id": "git.cochange:000000000001", "scope": "core", "source_ref": "a<->b", "summary": "low", "data": {"jaccard": 0.25}},
+                {"fact_id": "git.cochange:000000000002", "scope": "core", "source_ref": "c<->d", "summary": "high", "data": {"jaccard": 0.75}},
+            ],
+        }
+    }
+    res_cc = query_facts(cat, ["hotspots.complexity"], limit=1, sort_by="severity")
+    assert res_cc["facts"][0]["fact_id"] == "hotspots.complexity:000000000002"
+    res_id = query_facts(cat, ["hotspots.complexity"], limit=1, sort_by="id")
+    assert res_id["facts"][0]["fact_id"] == "hotspots.complexity:000000000001"
+    res_ch = query_facts(cat, ["git.churn"], limit=1)
+    assert res_ch["facts"][0]["fact_id"] == "git.churn:000000000002"
+    res_co = query_facts(cat, ["git.cochange"], limit=1)
+    assert res_co["facts"][0]["fact_id"] == "git.cochange:000000000002"
+
+
+def test_v22_invalid_sort_by_and_unknown_key_close_match() -> None:
+    cat: dict[str, object] = {"subcategories": {"hotspots.complexity": [], "git.churn": []}}
+    with pytest.raises(ValueError, match="sort_by"):
+        query_facts(cat, ["git.churn"], sort_by="auto")
+    with pytest.raises(ValueError, match="zhiyimap list") as exc:
+        query_facts(cat, ["hotspots.complexty"])
+    assert "hotspots.complexity" in str(exc.value)

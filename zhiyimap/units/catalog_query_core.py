@@ -1,11 +1,18 @@
 from __future__ import annotations
 
+import difflib
 import json
 
 ALLOWED_SCOPES: frozenset[str] = frozenset({"core", "tests", "examples", "docs"})
 ALLOWED_STATUSES: tuple[str, ...] = ("verified", "conflict", "gap", "stale", "unknown")
 ALLOWED_FORMATS: frozenset[str] = frozenset({"compact", "json"})
 DEFAULT_LIMIT: int = 50
+_ALLOWED_SORT_BY: frozenset[str] = frozenset({"severity", "id"})
+_SEVERITY_FIELD_BY_SUBCATEGORY: dict[str, tuple[str, int | float]] = {
+    "hotspots.complexity": ("cc", 0),
+    "git.churn": ("commits", 0),
+    "git.cochange": ("jaccard", 0.0),
+}
 
 _REQUIRED_RESULT_KEYS: frozenset[str] = frozenset(
     {"keys", "total_matched", "returned", "truncated", "facts"}
@@ -59,6 +66,22 @@ def _validate_format(fmt: object) -> None:
         raise ValueError(f"invalid format: {fmt!r}")
 
 
+def _validate_sort_by(sort_by: object) -> None:
+    if not isinstance(sort_by, str) or sort_by not in _ALLOWED_SORT_BY:
+        raise ValueError(f"invalid sort_by: {sort_by!r} (expected 'severity' or 'id')")
+
+
+def _format_unknown_key_error(
+    key: str,
+    subcategories: dict[str, list[dict[str, object]]],
+) -> str:
+    matches = difflib.get_close_matches(
+        key, sorted(subcategories.keys()), n=3, cutoff=0.5
+    )
+    hint = f"; did you mean: {', '.join(matches)}?" if matches else ""
+    return f"unknown subcategory key: {key!r}{hint} (run 'zhiyimap list' to inspect available keys)"
+
+
 def _validate_single_key(
     key: object,
     subcategories: dict[str, list[dict[str, object]]],
@@ -66,7 +89,7 @@ def _validate_single_key(
     if not isinstance(key, str) or key.strip() == "":
         raise ValueError("each key must be a non-empty string")
     if key not in subcategories:
-        raise ValueError(f"unknown subcategory key: {key!r}")
+        raise ValueError(_format_unknown_key_error(key, subcategories))
     return key
 
 
@@ -163,18 +186,54 @@ def _append_unique_fact(
         matched.append(fact)
 
 
+def _fact_id_key(fact: dict[str, object]) -> str:
+    raw = fact.get("fact_id")
+    return "" if raw is None else str(raw)
+
+
+def _extract_severity_metric(
+    fact: dict[str, object],
+    field: str,
+    default: float,
+) -> float:
+    data = fact.get("data")
+    if not isinstance(data, dict):
+        return float(default)
+    raw = data.get(field)
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return float(default)
+    return float(raw)
+
+
+def _sort_subcategory_facts(
+    subcat: str,
+    facts: list[dict[str, object]],
+    sort_by: str,
+) -> list[dict[str, object]]:
+    if sort_by == "severity" and subcat in _SEVERITY_FIELD_BY_SUBCATEGORY:
+        field, default = _SEVERITY_FIELD_BY_SUBCATEGORY[subcat]
+        return sorted(
+            facts,
+            key=lambda f: (-_extract_severity_metric(f, field, float(default)), _fact_id_key(f)),
+        )
+    return sorted(facts, key=_fact_id_key)
+
+
 def _collect_matching_facts(
     subcategories: dict[str, list[dict[str, object]]],
     unique_keys: list[str],
     scope: str | None,
     path_prefix: str | None,
+    sort_by: str = "severity",
 ) -> list[dict[str, object]]:
     matched: list[dict[str, object]] = []
     seen_ids: set[object] = set()
     for key in unique_keys:
-        for fact in subcategories[key]:
-            if _fact_matches(fact, scope, path_prefix):
-                _append_unique_fact(fact, seen_ids, matched)
+        sub_matched = [
+            fact for fact in subcategories[key] if _fact_matches(fact, scope, path_prefix)
+        ]
+        for fact in _sort_subcategory_facts(key, sub_matched, sort_by):
+            _append_unique_fact(fact, seen_ids, matched)
     return matched
 
 
@@ -185,13 +244,17 @@ def query_facts(
     scope: str | None = None,
     path_prefix: str | None = None,
     limit: int = DEFAULT_LIMIT,
+    sort_by: str = "severity",
 ) -> dict[str, object]:
     subcategories = _validate_catalog(catalog)
     _validate_scope(scope)
     _validate_path_prefix(path_prefix)
     _validate_limit(limit)
+    _validate_sort_by(sort_by)
     unique_keys = _validate_and_dedupe_keys(keys, subcategories)
-    matched = _collect_matching_facts(subcategories, unique_keys, scope, path_prefix)
+    matched = _collect_matching_facts(
+        subcategories, unique_keys, scope, path_prefix, sort_by
+    )
     total_matched = len(matched)
     facts = matched[:limit]
     return {

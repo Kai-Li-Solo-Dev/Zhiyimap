@@ -1,0 +1,422 @@
+{
+  "unit": "catalog_query_core",
+  "spec_version": "v2.2",
+  "target_module": "zhiyimap/units/catalog_query_core.py",
+  "cases": [
+    {
+      "id": "CQC-01",
+      "spec_ref": "SPEC-CQC-02",
+      "description": "Default sort_by='severity' sorts hotspots.complexity by data.cc descending before applying limit",
+      "function": "query_facts",
+      "input": {
+        "catalog": {
+          "subcategories": {
+            "hotspots.complexity": [
+              {"fact_id": "hc-01", "scope": "core", "status": "verified", "source_ref": "a.py", "data": {"cc": 4}},
+              {"fact_id": "hc-02", "scope": "core", "status": "verified", "source_ref": "b.py", "data": {"cc": 18}},
+              {"fact_id": "hc-03", "scope": "core", "status": "verified", "source_ref": "c.py", "data": {"cc": 11}}
+            ]
+          }
+        },
+        "keys": ["hotspots.complexity"],
+        "kwargs": {"limit": 2}
+      },
+      "expected": {
+        "status": "ok",
+        "keys": ["hotspots.complexity"],
+        "total_matched": 3,
+        "returned": 2,
+        "truncated": true,
+        "fact_ids": ["hc-02", "hc-03"]
+      }
+    },
+    {
+      "id": "CQC-02",
+      "spec_ref": "SPEC-CQC-02",
+      "description": "sort_by='severity' sorts git.churn by data.commits descending before applying limit",
+      "function": "query_facts",
+      "input": {
+        "catalog": {
+          "subcategories": {
+            "git.churn": [
+              {"fact_id": "gc-01", "scope": "core", "status": "verified", "source_ref": "x.py", "data": {"commits": 5}},
+              {"fact_id": "gc-02", "scope": "core", "status": "verified", "source_ref": "y.py", "data": {"commits": 42}},
+              {"fact_id": "gc-03", "scope": "core", "status": "verified", "source_ref": "z.py", "data": {"commits": 19}}
+            ]
+          }
+        },
+        "keys": ["git.churn"],
+        "kwargs": {"limit": 2, "sort_by": "severity"}
+      },
+      "expected": {
+        "status": "ok",
+        "keys": ["git.churn"],
+        "total_matched": 3,
+        "returned": 2,
+        "truncated": true,
+        "fact_ids": ["gc-02", "gc-03"]
+      }
+    },
+    {
+      "id": "CQC-03",
+      "spec_ref": "SPEC-CQC-02",
+      "description": "sort_by='severity' sorts git.cochange by data.jaccard float descending before applying limit",
+      "function": "query_facts",
+      "input": {
+        "catalog": {
+          "subcategories": {
+            "git.cochange": [
+              {"fact_id": "co-01", "scope": "core", "status": "verified", "source_ref": "a.py", "data": {"jaccard": 0.25}},
+              {"fact_id": "co-02", "scope": "core", "status": "verified", "source_ref": "b.py", "data": {"jaccard": 0.91}},
+              {"fact_id": "co-03", "scope": "core", "status": "verified", "source_ref": "c.py", "data": {"jaccard": 0.64}}
+            ]
+          }
+        },
+        "keys": ["git.cochange"],
+        "kwargs": {"limit": 2, "sort_by": "severity"}
+      },
+      "expected": {
+        "status": "ok",
+        "keys": ["git.cochange"],
+        "total_matched": 3,
+        "returned": 2,
+        "truncated": true,
+        "fact_ids": ["co-02", "co-03"]
+      }
+    },
+    {
+      "id": "CQC-04",
+      "spec_ref": "SPEC-CQC-02",
+      "description": "Equal severity metrics tie-break deterministically by fact_id ascending regardless of input order",
+      "function": "query_facts",
+      "input": {
+        "catalog": {
+          "subcategories": {
+            "hotspots.complexity": [
+              {"fact_id": "hc-c", "scope": "core", "status": "verified", "source_ref": "c.py", "data": {"cc": 10}},
+              {"fact_id": "hc-a", "scope": "core", "status": "verified", "source_ref": "a.py", "data": {"cc": 10}},
+              {"fact_id": "hc-b", "scope": "core", "status": "verified", "source_ref": "b.py", "data": {"cc": 10}}
+            ]
+          }
+        },
+        "keys": ["hotspots.complexity"],
+        "kwargs": {"limit": 2, "sort_by": "severity"}
+      },
+      "expected": {
+        "status": "ok",
+        "keys": ["hotspots.complexity"],
+        "total_matched": 3,
+        "returned": 2,
+        "truncated": true,
+        "fact_ids": ["hc-a", "hc-b"]
+      }
+    },
+    {
+      "id": "CQC-05",
+      "spec_ref": "SPEC-CQC-02",
+      "description": "Non-severity subcategories sort by fact_id ascending when sort_by='severity'",
+      "function": "query_facts",
+      "input": {
+        "catalog": {
+          "subcategories": {
+            "interfaces.modules": [
+              {"fact_id": "mod-03", "scope": "core", "status": "verified", "source_ref": "z.py", "data": {}},
+              {"fact_id": "mod-01", "scope": "core", "status": "verified", "source_ref": "a.py", "data": {}},
+              {"fact_id": "mod-02", "scope": "core", "status": "verified", "source_ref": "m.py", "data": {}}
+            ]
+          }
+        },
+        "keys": ["interfaces.modules"],
+        "kwargs": {"limit": 2, "sort_by": "severity"}
+      },
+      "expected": {
+        "status": "ok",
+        "keys": ["interfaces.modules"],
+        "total_matched": 3,
+        "returned": 2,
+        "truncated": true,
+        "fact_ids": ["mod-01", "mod-02"]
+      }
+    },
+    {
+      "id": "CQC-06",
+      "spec_ref": "SPEC-CQC-02",
+      "description": "Multi-subcategory query sorts within each requested subcategory independently before applying limit",
+      "function": "query_facts",
+      "input": {
+        "catalog": {
+          "subcategories": {
+            "hotspots.complexity": [
+              {"fact_id": "hc-1", "scope": "core", "status": "verified", "source_ref": "a.py", "data": {"cc": 3}},
+              {"fact_id": "hc-2", "scope": "core", "status": "verified", "source_ref": "b.py", "data": {"cc": 15}}
+            ],
+            "git.churn": [
+              {"fact_id": "gc-1", "scope": "core", "status": "verified", "source_ref": "c.py", "data": {"commits": 2}},
+              {"fact_id": "gc-2", "scope": "core", "status": "verified", "source_ref": "d.py", "data": {"commits": 99}}
+            ]
+          }
+        },
+        "keys": ["hotspots.complexity", "git.churn"],
+        "kwargs": {"limit": 3, "sort_by": "severity"}
+      },
+      "expected": {
+        "status": "ok",
+        "keys": ["hotspots.complexity", "git.churn"],
+        "total_matched": 4,
+        "returned": 3,
+        "truncated": true,
+        "fact_ids": ["hc-2", "hc-1", "gc-2"]
+      }
+    },
+    {
+      "id": "CQC-07",
+      "spec_ref": "SPEC-CQC-02",
+      "description": "Missing or non-numeric severity metrics default safely to 0 without raising TypeError and tie-break by fact_id",
+      "function": "query_facts",
+      "input": {
+        "catalog": {
+          "subcategories": {
+            "hotspots.complexity": [
+              {"fact_id": "hc-z", "scope": "core", "status": "verified", "source_ref": "z.py", "data": {"cc": null}},
+              {"fact_id": "hc-a", "scope": "core", "status": "verified", "source_ref": "a.py", "data": {"cc": true}},
+              {"fact_id": "hc-m", "scope": "core", "status": "verified", "source_ref": "m.py"},
+              {"fact_id": "hc-top", "scope": "core", "status": "verified", "source_ref": "t.py", "data": {"cc": 7}}
+            ]
+          }
+        },
+        "keys": ["hotspots.complexity"],
+        "kwargs": {"limit": 10, "sort_by": "severity"}
+      },
+      "expected": {
+        "status": "ok",
+        "keys": ["hotspots.complexity"],
+        "total_matched": 4,
+        "returned": 4,
+        "truncated": false,
+        "fact_ids": ["hc-top", "hc-a", "hc-m", "hc-z"]
+      }
+    },
+    {
+      "id": "CQC-08",
+      "spec_ref": "SPEC-CQC-02",
+      "description": "Severity sorting combines with scope and path_prefix filters before limit slicing",
+      "function": "query_facts",
+      "input": {
+        "catalog": {
+          "subcategories": {
+            "hotspots.complexity": [
+              {"fact_id": "hc-1", "scope": "tests", "status": "verified", "source_ref": "src/a.py", "data": {"cc": 50}},
+              {"fact_id": "hc-2", "scope": "core", "status": "verified", "source_ref": "other/b.py", "data": {"cc": 40}},
+              {"fact_id": "hc-3", "scope": "core", "status": "verified", "source_ref": "src/c.py", "data": {"cc": 6}},
+              {"fact_id": "hc-4", "scope": "core", "status": "verified", "source_ref": "src/d.py", "data": {"cc": 14}}
+            ]
+          }
+        },
+        "keys": ["hotspots.complexity"],
+        "kwargs": {"scope": "core", "path_prefix": "src/", "limit": 1, "sort_by": "severity"}
+      },
+      "expected": {
+        "status": "ok",
+        "keys": ["hotspots.complexity"],
+        "total_matched": 2,
+        "returned": 1,
+        "truncated": true,
+        "fact_ids": ["hc-4"]
+      }
+    },
+    {
+      "id": "CQC-09",
+      "spec_ref": "SPEC-CQC-03",
+      "description": "sort_by='id' preserves v2.1 ascending fact_id ordering even when later fact_ids have higher severity",
+      "function": "query_facts",
+      "input": {
+        "catalog": {
+          "subcategories": {
+            "hotspots.complexity": [
+              {"fact_id": "hc-03", "scope": "core", "status": "verified", "source_ref": "c.py", "data": {"cc": 99}},
+              {"fact_id": "hc-01", "scope": "core", "status": "verified", "source_ref": "a.py", "data": {"cc": 1}},
+              {"fact_id": "hc-02", "scope": "core", "status": "verified", "source_ref": "b.py", "data": {"cc": 5}}
+            ]
+          }
+        },
+        "keys": ["hotspots.complexity"],
+        "kwargs": {"limit": 2, "sort_by": "id"}
+      },
+      "expected": {
+        "status": "ok",
+        "keys": ["hotspots.complexity"],
+        "total_matched": 3,
+        "returned": 2,
+        "truncated": true,
+        "fact_ids": ["hc-01", "hc-02"]
+      }
+    },
+    {
+      "id": "CQC-10",
+      "spec_ref": "SPEC-CQC-01",
+      "description": "Invalid sort_by string raises ValueError",
+      "function": "query_facts",
+      "input": {
+        "catalog": {
+          "subcategories": {
+            "hotspots.complexity": []
+          }
+        },
+        "keys": ["hotspots.complexity"],
+        "kwargs": {"sort_by": "cc"}
+      },
+      "expected": {
+        "status": "error",
+        "error_type": "ValueError",
+        "message_contains": ["sort_by"]
+      }
+    },
+    {
+      "id": "CQC-11",
+      "spec_ref": "SPEC-CQC-01",
+      "description": "Case-mismatched sort_by ('SEVERITY') raises ValueError",
+      "function": "query_facts",
+      "input": {
+        "catalog": {
+          "subcategories": {
+            "hotspots.complexity": []
+          }
+        },
+        "keys": ["hotspots.complexity"],
+        "kwargs": {"sort_by": "SEVERITY"}
+      },
+      "expected": {
+        "status": "error",
+        "error_type": "ValueError",
+        "message_contains": ["sort_by"]
+      }
+    },
+    {
+      "id": "CQC-12",
+      "spec_ref": "SPEC-CQC-01",
+      "description": "Non-string sort_by (None) raises ValueError",
+      "function": "query_facts",
+      "input": {
+        "catalog": {
+          "subcategories": {
+            "hotspots.complexity": []
+          }
+        },
+        "keys": ["hotspots.complexity"],
+        "kwargs": {"sort_by": null}
+      },
+      "expected": {
+        "status": "error",
+        "error_type": "ValueError",
+        "message_contains": ["sort_by"]
+      }
+    },
+    {
+      "id": "CQC-13",
+      "spec_ref": "SPEC-CQC-01",
+      "description": "Non-string sort_by (bool True) raises ValueError",
+      "function": "query_facts",
+      "input": {
+        "catalog": {
+          "subcategories": {
+            "hotspots.complexity": []
+          }
+        },
+        "keys": ["hotspots.complexity"],
+        "kwargs": {"sort_by": true}
+      },
+      "expected": {
+        "status": "error",
+        "error_type": "ValueError",
+        "message_contains": ["sort_by"]
+      }
+    },
+    {
+      "id": "CQC-14",
+      "spec_ref": "SPEC-CQC-04",
+      "description": "Unknown subcategory key with close match includes suggestion and zhiyimap list hint",
+      "function": "query_facts",
+      "input": {
+        "catalog": {
+          "subcategories": {
+            "git.churn": [],
+            "git.cochange": [],
+            "hotspots.complexity": []
+          }
+        },
+        "keys": ["hotspots.complexty"],
+        "kwargs": {}
+      },
+      "expected": {
+        "status": "error",
+        "error_type": "ValueError",
+        "message_contains": [
+          "unknown subcategory key",
+          "hotspots.complexity",
+          "zhiyimap list"
+        ]
+      }
+    },
+    {
+      "id": "CQC-15",
+      "spec_ref": "SPEC-CQC-04",
+      "description": "Unknown subcategory key caps close-match suggestions at 3 (difflib n=3, cutoff=0.5) and includes zhiyimap list hint",
+      "function": "query_facts",
+      "input": {
+        "catalog": {
+          "subcategories": {
+            "git.churn_a": [],
+            "git.churn_b": [],
+            "git.churn_c": [],
+            "git.churn_d": [],
+            "git.churn_e": []
+          }
+        },
+        "keys": ["git.churn_"],
+        "kwargs": {}
+      },
+      "expected": {
+        "status": "error",
+        "error_type": "ValueError",
+        "message_contains": [
+          "unknown subcategory key",
+          "git.churn_e",
+          "git.churn_d",
+          "git.churn_c",
+          "zhiyimap list"
+        ],
+        "message_not_contains": [
+          "git.churn_a",
+          "git.churn_b"
+        ]
+      }
+    },
+    {
+      "id": "CQC-16",
+      "spec_ref": "SPEC-CQC-04",
+      "description": "Unknown subcategory key with no close matches omits suggestions but still includes zhiyimap list hint",
+      "function": "query_facts",
+      "input": {
+        "catalog": {
+          "subcategories": {
+            "git.churn": [],
+            "hotspots.complexity": []
+          }
+        },
+        "keys": ["zzz.nonexistent"],
+        "kwargs": {}
+      },
+      "expected": {
+        "status": "error",
+        "error_type": "ValueError",
+        "message_contains": [
+          "unknown subcategory key",
+          "zhiyimap list"
+        ],
+        "message_not_contains": [
+          "did you mean"
+        ]
+      }
+    }
+  ]
+}

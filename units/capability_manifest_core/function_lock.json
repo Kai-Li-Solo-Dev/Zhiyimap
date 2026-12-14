@@ -1,0 +1,44 @@
+[
+  {
+    "name": "build_capability_manifest",
+    "visibility": "public",
+    "cc": 5,
+    "nesting": 2,
+    "lines": 22
+  },
+  {
+    "name": "validate_capability_manifest",
+    "visibility": "public",
+    "cc": 6,
+    "nesting": 2,
+    "lines": 22
+  },
+  {
+    "name": "_validate_git_observations",
+    "visibility": "helper",
+    "cc": 5,
+    "nesting": 2,
+    "lines": 16
+  },
+  {
+    "name": "_normalize_extractors",
+    "visibility": "helper",
+    "cc": 4,
+    "nesting": 2,
+    "lines": 14
+  },
+  {
+    "name": "_normalize_skipped_checks",
+    "visibility": "helper",
+    "cc": 5,
+    "nesting": 2,
+    "lines": 16
+  },
+  {
+    "name": "_collect_unchecked_layers",
+    "visibility": "helper",
+    "cc": 5,
+    "nesting": 2,
+    "lines": 18
+  }
+]

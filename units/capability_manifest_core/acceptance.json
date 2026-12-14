@@ -1,0 +1,33 @@
+{
+  "unit": "capability_manifest_core",
+  "cases": [
+    {
+      "id": "ACC-CMC-01",
+      "kind": "executable",
+      "spec_id": "SPEC-CMC-01",
+      "description": "Contradictory git flags and invalid types fail closed with ValueError.",
+      "command": "pytest tests/test_capability_manifest_core.py -q"
+    },
+    {
+      "id": "ACC-CMC-02",
+      "kind": "executable",
+      "spec_id": "SPEC-CMC-02",
+      "description": "Output schema is deterministic with sorted unique extractors and unchecked_layers.",
+      "command": "pytest tests/test_capability_manifest_core.py -q"
+    },
+    {
+      "id": "ACC-CMC-03",
+      "kind": "executable",
+      "spec_id": "SPEC-CMC-03",
+      "description": "Shallow clone, unavailable git, and fewer observed commits automatically populate unchecked_layers.",
+      "command": "pytest tests/test_capability_manifest_core.py -q"
+    },
+    {
+      "id": "ACC-CMC-04",
+      "kind": "executable",
+      "spec_id": "SPEC-CMC-04",
+      "description": "validate_capability_manifest accepts valid manifests and rejects malformed or contradictory ones.",
+      "command": "pytest tests/test_capability_manifest_core.py -q"
+    }
+  ]
+}

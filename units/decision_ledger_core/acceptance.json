@@ -1,0 +1,26 @@
+{
+  "unit": "decision_ledger_core",
+  "cases": [
+    {
+      "id": "ACC-DLC-01",
+      "kind": "executable",
+      "spec_id": "SPEC-DLC-01",
+      "description": "build_decision_entry enforces human actor, valid action, valid targets, and 12-hex hashes.",
+      "command": "pytest tests/test_decision_ledger_core.py -q"
+    },
+    {
+      "id": "ACC-DLC-02",
+      "kind": "executable",
+      "spec_id": "SPEC-DLC-02",
+      "description": "merge_decisions rejects duplicate IDs unless overwrite=True and outputs canonical sorted JSON.",
+      "command": "pytest tests/test_decision_ledger_core.py -q"
+    },
+    {
+      "id": "ACC-DLC-03",
+      "kind": "executable",
+      "spec_id": "SPEC-DLC-03",
+      "description": "Merged ledger round-trips cleanly through validate_decision_ledger as verified.",
+      "command": "pytest tests/test_decision_ledger_core.py -q"
+    }
+  ]
+}

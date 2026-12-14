@@ -642,3 +642,51 @@ def test_ledger_rejects_non_string_json_text(bad_json_text: object) -> None:
 def test_ledger_rejects_invalid_file_hashes(bad_file_hashes: object) -> None:
     with pytest.raises(ValueError):
         validate_decision_ledger(".intake-decisions.json", "core", '{"decisions": []}', bad_file_hashes)  # type: ignore[arg-type]
+
+
+def test_v22_build_and_merge_decisions_roundtrip() -> None:
+    from zhiyimap.units.decision_ledger_core import build_decision_entry, merge_decisions
+
+    entry = build_decision_entry(
+        decision_id="DEC-001",
+        action="waive",
+        summary="Accept intentional complexity in parser",
+        targets={"zhiyimap/cli.py": "0123456789ab"},
+        rationale="Thin glue layer",
+        decided_by="human",
+    )
+    ledger_json = merge_decisions(None, entry)
+    signals = validate_decision_ledger(
+        ".intake-decisions.json", "core", ledger_json, {"zhiyimap/cli.py": "0123456789ab"}
+    )
+    assert len(signals) == 1
+    assert signals[0].status == "verified"
+
+    with pytest.raises(ValueError, match="duplicate"):
+        merge_decisions(ledger_json, entry, overwrite=False)
+
+    updated = build_decision_entry(
+        decision_id="DEC-001",
+        action="accept",
+        summary="Updated rationale",
+        targets={"zhiyimap/cli.py": "fedcba987654"},
+        decided_by="human",
+    )
+    merged2 = merge_decisions(ledger_json, updated, overwrite=True)
+    signals2 = validate_decision_ledger(
+        ".intake-decisions.json", "core", merged2, {"zhiyimap/cli.py": "fedcba987654"}
+    )
+    assert signals2[0].status == "verified"
+
+
+def test_v22_decision_entry_rejects_non_human_actor() -> None:
+    from zhiyimap.units.decision_ledger_core import build_decision_entry
+
+    with pytest.raises(ValueError, match="human"):
+        build_decision_entry(
+            decision_id="DEC-002",
+            action="waive",
+            summary="AI trying to sign",
+            targets={"a.py": "0123456789ab"},
+            decided_by="ai",
+        )

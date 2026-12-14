@@ -1,3 +1,5 @@
+> **v2.2 Update**: Active v2.2 architecture boundaries, Layer A/B separation, and signed 20% decisions live in the root [`structure_map.md`](../structure_map.md).
+
 # Intake Receiver Structure Map (v0.4 — Gate-Map Ready)
 
 ## 0. Usage & Needs (Prototype-Distilled Checklist)

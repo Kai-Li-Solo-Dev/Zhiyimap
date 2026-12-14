@@ -1,0 +1,42 @@
+[
+  {
+    "id": "d_v22_capability_unit",
+    "scope": "repo",
+    "topic": "Human approved adding capability_manifest_core as standalone Layer A unit with top-level catalog.capabilities.unchecked_layers",
+    "fingerprint": "4ece1c2ffa8c0ce7",
+    "status": "confirmed",
+    "resolution": "Human approved adding capability_manifest_core as standalone Layer A unit with top-level catalog.capabilities.unchecked_layers",
+    "actor": "human",
+    "round": 1
+  },
+  {
+    "id": "d_v22_min_citations_default",
+    "scope": "repo",
+    "topic": "Human approved breaking default min_citations=1 on verify-report with --min-citations 0 opt-out and independent malformed-citation fail-closed",
+    "fingerprint": "bb11432538ad103c",
+    "status": "confirmed",
+    "resolution": "Human approved breaking default min_citations=1 on verify-report with --min-citations 0 opt-out and independent malformed-citation fail-closed",
+    "actor": "human",
+    "round": 1
+  },
+  {
+    "id": "d_v22_cli_decide",
+    "scope": "repo",
+    "topic": "Human approved adding zhiyimap decide (duplicate-ID reject by default, decided_by=human), --sort, --min-citations, and action.yml min-citations",
+    "fingerprint": "7c254e8171462287",
+    "status": "confirmed",
+    "resolution": "Human approved adding zhiyimap decide (duplicate-ID reject by default, decided_by=human), --sort, --min-citations, and action.yml min-citations",
+    "actor": "human",
+    "round": 1
+  },
+  {
+    "id": "d_v22_strict_core_gates",
+    "scope": "repo",
+    "topic": "Human approved tightening gates.complexity and gates.guard to block while disclosing missing optional external tools in unchecked",
+    "fingerprint": "6a4b555022b38b61",
+    "status": "confirmed",
+    "resolution": "Human approved tightening gates.complexity and gates.guard to block while disclosing missing optional external tools in unchecked",
+    "actor": "human",
+    "round": 1
+  }
+]

@@ -1,0 +1,33 @@
+{
+  "unit": "report_verify_core",
+  "cases": [
+    {
+      "id": "ACC-RVC-01",
+      "kind": "executable",
+      "spec_id": "SPEC-RVC-01",
+      "description": "min_citations rejects bool and negative integers with ValueError and defaults to 1.",
+      "command": "pytest tests/test_report_verify_core.py -q"
+    },
+    {
+      "id": "ACC-RVC-02",
+      "kind": "executable",
+      "spec_id": "SPEC-RVC-02",
+      "description": "Zero-citation report fails when min_citations=1 and passes when min_citations=0.",
+      "command": "pytest tests/test_report_verify_core.py -q"
+    },
+    {
+      "id": "ACC-RVC-03",
+      "kind": "executable",
+      "spec_id": "SPEC-RVC-03",
+      "description": "Malformed bracketed citation tokens fail closed even when min_citations=0.",
+      "command": "pytest tests/test_report_verify_core.py -q"
+    },
+    {
+      "id": "ACC-RVC-04",
+      "kind": "executable",
+      "spec_id": "SPEC-RVC-04",
+      "description": "All existing v2.1 report_verify_core tests remain green.",
+      "command": "pytest tests/test_report_verify_core.py -q"
+    }
+  ]
+}
