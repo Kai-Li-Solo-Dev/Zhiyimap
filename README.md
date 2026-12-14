@@ -33,23 +33,29 @@ zhiyimap scan /path/to/repo --out catalog.json
 # 2. See which core subcategories have signals
 zhiyimap list --catalog catalog.json --scope core --non-empty
 
-# 3. Pull only the views needed for the current task
+# 3. Pull only the views needed for the current task (defaults to --sort severity; use --sort id for ID order)
 zhiyimap get \
   interfaces.modules \
   hotspots.complexity \
   env_vars.conflicts \
   git.cochange \
-  --catalog catalog.json --scope core --limit 30
+  --catalog catalog.json --scope core --sort severity --limit 30
 
 # 4. Check reverse-import blast radius (direct, relative, function-local lazy, and `from pkg import submod`)
 zhiyimap importers path/to/module.py --catalog catalog.json
 
-# 5. Verify an AI-written brief (default: 0 hallucinated fact_ids; exit 0 = PASS, 1 = FAIL)
+# 5. Verify an AI-written brief (v2.2 default: --min-citations 1, 0 hallucinated/malformed citations; exit 0 = PASS, 1 = FAIL)
 zhiyimap verify-report --catalog catalog.json --report report.md
 
-# Optional strict audit mode: also fail if any core conflict is omitted
+# Optional: allow 0-citation legacy briefs (--min-citations 0) or enforce all core conflicts (--require-all-conflicts)
+zhiyimap verify-report --catalog catalog.json --report report.md --min-citations 0
 zhiyimap verify-report --catalog catalog.json --report report.md --require-all-conflicts
+
+# 6. Record a human decision in .intake-decisions.json (human-only; never invoked by AI)
+zhiyimap decide d_env_override waive --source-ref .env.example --summary "Keep legacy key for staging" --repo /path/to/repo
 ```
+
+> **v2.2 Upgrade Note (Breaking Change)**: `verify-report` now defaults to `--min-citations 1` so empty or uncited AI briefs fail closed. Existing CI workflows that verify 0-citation briefs can opt out explicitly with `--min-citations 0` (or `min-citations: '0'` in the GitHub Action). Malformed bracketed citations always fail closed regardless of `--min-citations`. `scan` also attaches top-level `capabilities.unchecked_layers` to disclose shallow clones, truncated git history, or unavailable git.
 
 ### GitHub Action (Scan + Citation Gate)
 
@@ -57,19 +63,20 @@ Run `scan` to produce the repo map, and optionally pair it with `verify-report` 
 
 ```yaml
 - name: Build deterministic repo map
-  uses: Kai-Li-Solo-Dev/Zhiyimap@v2.1.0
+  uses: Kai-Li-Solo-Dev/Zhiyimap@v2.2.0
   with:
     command: scan
     path: .
     out: .intake/catalog.json
 
 - name: Verify AI-generated brief against catalog
-  uses: Kai-Li-Solo-Dev/Zhiyimap@v2.1.0
+  uses: Kai-Li-Solo-Dev/Zhiyimap@v2.2.0
   with:
     command: verify-report
-    out: .intake/catalog.json  # catalog to verify against
+    out: .intake/catalog.json
     report: .intake/pr-brief.md
     require-all-conflicts: 'false'
+    min-citations: '1'
 ```
 
 ## What It Scans
@@ -144,8 +151,8 @@ Because `catalog.json` is neutral and queryable, you can also author custom Skil
 
 ## Architecture & Tests
 
-- **10 pure stdlib cores** under `zhiyimap/units/` (zero I/O, AST McCabe `CC <= 9`, hard cap `<= 10`) + **1 thin I/O CLI shell** (`zhiyimap/cli.py`, with `intake.py` wrapper).
-- **949 unit tests** across all 10 cores (`pytest tests/` completes in `~1 s`).
+- **11 pure stdlib cores** under `zhiyimap/units/` (zero I/O, AST McCabe `CC <= 9`, hard cap `<= 10`) + **1 thin I/O CLI shell** (`zhiyimap/cli.py`, with `intake.py` wrapper).
+- **972 unit tests** across all 11 cores and the CLI (`pytest tests/` completes in `~1 s`).
 - Part of the [Zhiyi](https://github.com/Kai-Li-Solo-Dev/Zhiyi) toolchain alongside [Zhiyilink](https://github.com/Kai-Li-Solo-Dev/Zhiyilink), [Zhiyienv](https://github.com/Kai-Li-Solo-Dev/Zhiyienv), and [Zhiyimail](https://github.com/Kai-Li-Solo-Dev/Zhiyimail).
 
 ## License

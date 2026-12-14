@@ -4,6 +4,8 @@ import shutil
 import subprocess
 import sys
 
+from zhiyimap import cli
+
 
 def _run_cli(args: list[str], cwd: pathlib.Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
@@ -91,3 +93,42 @@ def test_cli_isolated_smoke_v22(tmp_path: pathlib.Path) -> None:
         cwd=repo_root,
     )
     assert dec_dup.returncode == 2
+
+
+def test_cli_small_repo_no_partial_history_and_symlink_blocked(tmp_path: pathlib.Path) -> None:
+    import subprocess
+
+    repo = tmp_path / "one_commit_repo"
+    repo.mkdir()
+    (repo / "app.py").write_text("def hello() -> int:\n    return 1\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.email", "dev@example.com"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "Dev"], cwd=repo, check=True)
+    subprocess.run(["git", "add", "app.py"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=repo, check=True)
+
+    out_cat = tmp_path / "small_catalog.json"
+    assert cli.main(["scan", str(repo), "--out", str(out_cat)]) == 0
+    cat = json.loads(out_cat.read_text(encoding="utf-8"))
+    assert cat["capabilities"]["git"]["commits_observed"] == 1
+    assert cat["capabilities"]["git"]["total_commits"] == 1
+    assert cat["capabilities"]["unchecked_layers"] == []
+
+    # Symlink escaping repo must fail closed with exit code 2
+    outside = tmp_path / "secret.txt"
+    outside.write_text("outside secret", encoding="utf-8")
+    escape_link = repo / "escape.txt"
+    escape_link.symlink_to(outside)
+    rc = cli.main([
+        "decide",
+        "d_escape",
+        "waive",
+        "--source-ref",
+        "escape.txt",
+        "--summary",
+        "attempt symlink escape",
+        "--repo",
+        str(repo),
+    ])
+    assert rc == 2
+    assert not (repo / ".intake-decisions.json").exists()

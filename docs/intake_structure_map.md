@@ -1,4 +1,4 @@
-> **v2.2 Update**: Active v2.2 architecture boundaries, Layer A/B separation, and signed 20% decisions live in the root [`structure_map.md`](../structure_map.md).
+> **v2.2 Update**: v2.2 adds `capability_manifest_core` (11th pure stdlib core for top-level `catalog.capabilities.unchecked_layers`), `verify-report --min-citations` (default `1`), `get --sort`, and human-only `zhiyimap decide`. See `README.md` for user-facing CLI and upgrade details.
 
 # Intake Receiver Structure Map (v0.4 — Gate-Map Ready)
 

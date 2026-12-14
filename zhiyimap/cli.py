@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from zhiyimap.units import capability_manifest_core as cmc
+
 import argparse
 import hashlib
 import json
@@ -10,7 +12,6 @@ import pathlib
 import subprocess
 import sys
 
-from zhiyimap.units import capability_manifest_core as cmc
 from zhiyimap.units import build_ci_core as bcc
 from zhiyimap.units import catalog_query_core as cqc
 from zhiyimap.units import decision_ledger_core as dlc
@@ -249,11 +250,17 @@ def _scan_repo(repo: pathlib.Path, *, git_commits: int = 30) -> dict[str, object
         else False
     )
     commits_observed = log_txt.count(gsc.DEFAULT_COMMIT_DELIMITER) if is_git_repo else 0
+    git_total_commits: int | None = None
+    if is_git_repo:
+        total_raw = _run_git(repo, ["rev-list", "--count", "HEAD"]).strip()
+        if total_raw.isdigit():
+            git_total_commits = int(total_raw)
     catalog["capabilities"] = cmc.build_capability_manifest(
         git_available=is_git_repo,
         git_shallow=is_shallow,
         git_commits_requested=max(0, git_commits),
         git_commits_observed=commits_observed,
+        git_total_commits=git_total_commits,
         enabled_extractors=("build_ci", "decision_ledger", "env_contract", "git", "md", "py_ast"),
     )
     return catalog
@@ -340,6 +347,7 @@ def _cmd_verify_report(args: argparse.Namespace) -> int:
     return 0 if verdict.passed else 1
 
 
+
 def _cmd_decide(args: argparse.Namespace) -> int:
     repo = pathlib.Path(args.repo).resolve()
     try:
@@ -348,10 +356,14 @@ def _cmd_decide(args: argparse.Namespace) -> int:
         print(f"error: invalid --source-ref: {exc}", file=sys.stderr)
         return 2
     target_file = repo / rel_ref
-    if not target_file.is_file():
+    resolved_target = target_file.resolve()
+    if not resolved_target.is_relative_to(repo):
+        print(f"error: target file resolves outside repository: {rel_ref}", file=sys.stderr)
+        return 2
+    if not resolved_target.is_file():
         print(f"error: target file not found: {rel_ref}", file=sys.stderr)
         return 2
-    file_hash = hashlib.sha256(target_file.read_bytes()).hexdigest()[:12]
+    file_hash = hashlib.sha256(resolved_target.read_bytes()).hexdigest()[:12]
     ledger_path = repo / ".intake-decisions.json"
     existing_text = ledger_path.read_text(encoding="utf-8") if ledger_path.is_file() else None
     try:
@@ -370,7 +382,6 @@ def _cmd_decide(args: argparse.Namespace) -> int:
     ledger_path.write_text(merged, encoding="utf-8")
     print(f"Recorded human decision {args.decision_id} ({args.action}) for {rel_ref}@{file_hash} -> {ledger_path}")
     return 0
-
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="zhiyimap", description="Zhiyimap Deterministic Repository Map CLI")
