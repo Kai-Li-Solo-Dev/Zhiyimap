@@ -95,3 +95,38 @@ v0.2 已驗證 9 大類與 Scope 分層方向，以下盤點逐項標定「系�
 8. `reconcile_core` (lang: python | deps: none): Pure raw-signal normalizer assigning canonical `fact_id` and `fingerprint`, routing `core` vs `non_core_flags`, and executing deterministic cross-category gap reconciliation (`hotspot × churn`, `hotspot × unreferenced`, `spec × interface`)
 9. `catalog_query_core` (lang: python | deps: none): Pure subcategory listing, `--scope`/`--path`/`--limit` filtering, and compact/JSON rendering for CLI selective pull
 10. `report_verify_core` (lang: python | deps: none): Pure post-AI report verifier checking zero hallucinated `fact_id`s and zero dropped `core` conflicts against `catalog`
+
+---
+
+## 5. v2.1 Locked Architectural Contract — Pure Single-File Extraction × Cross-File Query Resolution
+
+### 5.1 Layered Boundary (Section 0b Three-Tier Dichotomy + Single-File Purity)
+* **Inside System — Single-File Extraction Layer (Unit 3 `py_ast_signal_core`)**:
+  * Strictly single-file AST extraction with **zero global repo state** (`known_modules` is NEVER passed into Unit 3).
+  * `data["imports"]` and `raw_fingerprint_input` remain **100% identical to v2.0** — guaranteeing **zero `fact_id` churn**, zero `.intake-decisions.json` invalidation, and zero relative-import regressions.
+  * When `include_import_details=True` (keyword-only, default `False` for v2.0 test parity), `interfaces.imports` raw signal `data` additionally carries two pure syntax-level fields:
+    * `direct_imports: list[str]` — sorted unique module names from `ast.Import` statements only.
+    * `from_imports: dict[str, list[str]]` — sorted mapping `{base: sorted_names}` from `ast.ImportFrom` statements where `base` is non-empty and does not start with `"."` (capturing `alias.name` verbatim, including `"*"`, ignoring `as` aliases).
+* **Inside System — Cross-File Resolution & Query Layer (Unit 9 `catalog_query_core` + `cli.py` wiring)**:
+  * `catalog_query_core.find_importers` derives `known_modules: frozenset[str]` deterministically from the `catalog` itself (all `.py` `source_ref`s in `interfaces.modules` and `interfaces.imports`, stripping `.py`, trailing `__init__`, and also emitting `src.`-stripped equivalents for `src/` layouts, plus strict package ancestor prefixes).
+  * For a multi-segment `target_dotted` (`parent, leaf = target_dotted.rsplit(".", 1)`):
+    * **Confirmed direct hit** (`facts` / `total_matched`):
+      1. Exact or submodule prefix match in `data["imports"]` (v2.0 rule); OR
+      2. `parent in from_imports` AND `leaf in from_imports[parent]` AND `target_dotted in known_modules`.
+    * **Unconfirmed candidate** (`parent_candidates`, strictly excluded from `facts` and `total_matched`, omitted when empty):
+      For facts NOT already in confirmed `facts` (checked before `limit` slicing), matched if ANY of:
+      1. **Unverified exact-name `from` import (fail-closed for `.so`/ignored/external modules)**: `parent in from_imports` AND `leaf in from_imports[parent]` AND `target_dotted not in known_modules`.
+      2. **Strict ancestor direct import**: any strict ancestor `anc` of `target_dotted` is in `direct_imports`, OR `anc` itself was imported via `from grand import pkg` (`pkg in from_imports.get(grand, ())` where `f"{grand}.{pkg}" == anc` (without requiring `anc in known_modules`, for fail-closed symmetry on external/ignored subpackages)).
+      3. **Strict ancestor wildcard import**: `"*" in from_imports.get(anc, ())` for any strict ancestor `anc`.
+      4. **Legacy v2.0 catalog fallback**: `from_imports` key is absent from `data` AND any strict ancestor `anc` is in `imports`.
+    * **Pure symbol imports** (e.g., `from zhiyi.sandbox import SandboxError` when querying `zhiyi.sandbox.backend`): `leaf != "SandboxError"`, `zhiyi.sandbox` not in `direct_imports`, `"*"` absent → **0 noise** (neither confirmed hit nor candidate).
+  * `zhiyimap/cli.py` passes `include_import_details=True` to `extract_source_signals`, and when building `core_imported_modules` for `find_unreferenced_core_modules`, includes `f"{base}.{name}"` pairs from `from_imports` (for `name != "*"`) alongside `imports` so `from pkg import submod` eliminates false `unreferenced_modules` gaps without touching Unit 3 fingerprints.
+* **Outside System (AI / Skill + Human)**:
+  * Dynamic string-table loaders (`importlib.import_module`, `symbol_by_name`), runtime `__init__.py` variable shadowing of same-named submodule files, and manual triage of unconfirmed `parent_candidates`.
+
+### 5.2 Affected Units & Files (v2.1.0)
+* `zhiyimap/units/py_ast_signal_core.py` (+ `specs/py_ast_signal_core/{spec,design}.md`, `tests/test_py_ast_signal_core.py`): add `include_import_details: bool = False` (stdlib-only, zero-I/O, `CC <= 8`).
+* `zhiyimap/units/catalog_query_core.py` (+ `specs/catalog_query_core/{spec,design}.md`, `tests/test_catalog_query_core.py`): derive `known_modules` from `catalog`, resolve confirmed hits vs. `parent_candidates`, render compact/JSON output with fail-closed `_validate_query_result` (stdlib-only, zero-I/O, `CC <= 8`).
+* `zhiyimap/cli.py`: pass `include_import_details=True` and feed `from_imports` pairs into `core_imported_modules`.
+* `pyproject.toml` & `zhiyimap/__init__.py`: bump version to `2.1.0`.
+* **Zero changes**: `zhiyimap/units/reconcile_core.py` and Units 1, 2, 4, 5, 6, 7, 10.

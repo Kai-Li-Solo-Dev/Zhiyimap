@@ -798,3 +798,200 @@ def test_find_unreferenced_core_modules_rejects_invalid_core_imported_modules(
             frozenset(),
             core_imported_modules=bad_core_imported,  # type: ignore[arg-type]
         )
+
+
+# ---------------------------------------------------------------------------
+# extract_source_signals: v2.1 pure single-file import syntax details
+# ---------------------------------------------------------------------------
+
+
+def test_v21_include_import_details_false_preserves_v20_data() -> None:
+    code = """\
+import os, pkg.sub as sub_alias
+from zhiyi.sandbox import backend as sb, SandboxError
+from . import helper
+"""
+    default_sigs = extract_source_signals("zhiyi/runner.py", "core", code)
+    explicit_false_sigs = extract_source_signals(
+        "zhiyi/runner.py", "core", code, include_import_details=False
+    )
+
+    assert default_sigs == explicit_false_sigs
+    imp_sigs = [s for s in explicit_false_sigs if s.subcategory == "interfaces.imports"]
+    assert len(imp_sigs) == 1
+    assert imp_sigs[0].data == {
+        "imports": ["os", "pkg.sub", "zhiyi.helper", "zhiyi.sandbox"]
+    }
+    assert "direct_imports" not in imp_sigs[0].data
+    assert "from_imports" not in imp_sigs[0].data
+
+
+@pytest.mark.parametrize(
+    ("rel_path", "code"),
+    [
+        (
+            "zhiyi/app.py",
+            (
+                "import os\n"
+                "import a, b.c as bc\n"
+                "from zhiyi.sandbox import backend as sb, SandboxError\n"
+                "from zhiyi.sandbox import *\n"
+            ),
+        ),
+        (
+            "zhiyi/sandbox/runner.py",
+            (
+                "from . import backend\n"
+                "from .sub import worker as w\n"
+                "from ..utils import io\n"
+                "def lazy():\n"
+                "    import json as js\n"
+                "    from .extra import helper\n"
+                "    return js, helper\n"
+            ),
+        ),
+        (
+            "pkg/rel.py",
+            (
+                "from .. import nothing\n"
+                "from ...x import y\n"
+                "from .... import esc_alias\n"
+            ),
+        ),
+        (
+            "foo.py",
+            "from . import x\n",
+        ),
+    ],
+)
+def test_v21_zero_fact_id_churn_between_false_and_true(
+    rel_path: str, code: str
+) -> None:
+    sigs_false = extract_source_signals(
+        rel_path, "core", code, include_import_details=False
+    )
+    sigs_true = extract_source_signals(
+        rel_path, "core", code, include_import_details=True
+    )
+
+    assert [s.subcategory for s in sigs_true] == [s.subcategory for s in sigs_false]
+    imp_false = next(s for s in sigs_false if s.subcategory == "interfaces.imports")
+    imp_true = next(s for s in sigs_true if s.subcategory == "interfaces.imports")
+
+    assert imp_true.data["imports"] == imp_false.data["imports"]
+    assert imp_true.summary == imp_false.summary
+    assert imp_true.join_keys == imp_false.join_keys
+    assert imp_true.raw_fingerprint_input == imp_false.raw_fingerprint_input
+
+
+def test_v21_direct_imports_captures_ast_import_only() -> None:
+    code = """\
+import a, b.c as bc
+import a
+from zhiyi.sandbox import backend as sb, SandboxError
+from collections import Counter
+"""
+    sigs = extract_source_signals(
+        "zhiyi/app.py", "core", code, include_import_details=True
+    )
+    imp_sig = next(s for s in sigs if s.subcategory == "interfaces.imports")
+    assert imp_sig.data["direct_imports"] == ["a", "b.c"]
+    assert "zhiyi.sandbox" not in imp_sig.data["direct_imports"]
+    assert "collections" not in imp_sig.data["direct_imports"]
+
+
+def test_v21_from_imports_absolute_star_relative_and_lazy() -> None:
+    code = """\
+from zhiyi.sandbox import backend as sb, SandboxError
+from zhiyi.sandbox import *
+from . import backend
+from .sandbox import backend as sb2
+
+def lazy_loader():
+    import json as j
+    from .sandbox import Runner
+    from zhiyi.utils import fmt as f
+    return j, Runner, f
+"""
+    sigs = extract_source_signals(
+        "zhiyi/runner.py", "core", code, include_import_details=True
+    )
+    imp_sig = next(s for s in sigs if s.subcategory == "interfaces.imports")
+
+    assert imp_sig.data["imports"] == [
+        "json",
+        "zhiyi.backend",
+        "zhiyi.sandbox",
+        "zhiyi.utils",
+    ]
+    assert imp_sig.data["direct_imports"] == ["json"]
+    assert imp_sig.data["from_imports"] == {
+        "zhiyi": ["backend"],
+        "zhiyi.sandbox": ["*", "Runner", "SandboxError", "backend"],
+        "zhiyi.utils": ["fmt"],
+    }
+    assert list(imp_sig.data["from_imports"].keys()) == sorted(
+        imp_sig.data["from_imports"].keys()
+    )
+
+
+def test_v21_escaped_and_root_relative_imports_preserve_v20_and_omit_dot_keys() -> None:
+    # pkg/rel.py: `from .. import nothing` -> v2.0 imports=["nothing"], base=".." omitted
+    sigs_pkg_parent = extract_source_signals(
+        "pkg/rel.py", "core", "from .. import nothing\n", include_import_details=True
+    )
+    imp_pkg_parent = next(
+        s for s in sigs_pkg_parent if s.subcategory == "interfaces.imports"
+    )
+    assert imp_pkg_parent.data == {
+        "imports": ["nothing"],
+        "direct_imports": [],
+        "from_imports": {},
+    }
+
+    # foo.py: `from . import x` -> v2.0 imports=["x"], base="." omitted
+    sigs_root = extract_source_signals(
+        "foo.py", "core", "from . import x\n", include_import_details=True
+    )
+    imp_root = next(s for s in sigs_root if s.subcategory == "interfaces.imports")
+    assert imp_root.data == {
+        "imports": ["x"],
+        "direct_imports": [],
+        "from_imports": {},
+    }
+
+    # pkg/rel.py: `from ...x import y` -> v2.0 imports=["...x"], base="...x" omitted
+    sigs_escaped = extract_source_signals(
+        "pkg/rel.py", "core", "from ...x import y\n", include_import_details=True
+    )
+    imp_escaped = next(s for s in sigs_escaped if s.subcategory == "interfaces.imports")
+    assert imp_escaped.data == {
+        "imports": ["...x"],
+        "direct_imports": [],
+        "from_imports": {},
+    }
+
+    # foo.py: `from . import *` -> v2.0 emits no interfaces.imports signal at all
+    sigs_star = extract_source_signals(
+        "foo.py", "core", "from . import *\n", include_import_details=True
+    )
+    assert [s.subcategory for s in sigs_star] == ["interfaces.modules"]
+
+
+@pytest.mark.parametrize("bad_flag", [1, 0, "true", "false", None, [], {}])
+def test_v21_rejects_invalid_include_import_details(bad_flag: object) -> None:
+    with pytest.raises(ValueError, match="include_import_details must be a bool"):
+        extract_source_signals(
+            "zhiyi/app.py",
+            "core",
+            "import os\n",
+            include_import_details=bad_flag,  # type: ignore[arg-type]
+        )
+    # Also fails closed upfront before non-Python / syntax-error branches
+    with pytest.raises(ValueError, match="include_import_details must be a bool"):
+        extract_source_signals(
+            "src/lib.rs",
+            "core",
+            "fn main() {}",
+            include_import_details=bad_flag,  # type: ignore[arg-type]
+        )

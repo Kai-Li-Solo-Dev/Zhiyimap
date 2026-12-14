@@ -882,3 +882,563 @@ def test_render_query_result_invalid_format_raises_value_error(
     valid_result = query_facts(_sample_catalog(), ["apis"])
     with pytest.raises(ValueError):
         render_query_result(valid_result, fmt=bad_fmt)  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------------------
+# v2.1 Cross-File Resolution & parent_candidates Tests
+# ---------------------------------------------------------------------------
+
+
+def _v21_catalog() -> dict[str, object]:
+    """Catalog exercising v2.1 cross-file resolution, src/ layout, and candidate rules."""
+    return {
+        "subcategories": {
+            "interfaces.modules": [
+                _make_fact(
+                    "mod-backend",
+                    scope="core",
+                    source_ref="zhiyi/sandbox/backend.py",
+                    summary="Sandbox backend module",
+                ),
+                _make_fact(
+                    "mod-src-lib-m",
+                    scope="core",
+                    source_ref="./src/lib/m.py",
+                    summary="src-layout module lib.m",
+                ),
+                _make_fact(
+                    "mod-src-init",
+                    scope="core",
+                    source_ref="src/__init__.py",
+                    summary="Root src package init",
+                ),
+                _make_fact(
+                    "mod-root-init",
+                    scope="core",
+                    source_ref="__init__.py",
+                    summary="Root __init__.py should be skipped",
+                ),
+                _make_fact(
+                    "mod-bad-empty-seg",
+                    scope="core",
+                    source_ref="broken//empty.py",
+                    summary="Empty path segment should be skipped",
+                ),
+                _make_fact(
+                    "mod-non-py",
+                    scope="core",
+                    source_ref="docs/readme.md",
+                    summary="Non-python file ignored",
+                ),
+            ],
+            "interfaces.imports": [
+                # Confirmed Rule 2: from zhiyi.sandbox import backend (verified in known_modules)
+                _make_fact(
+                    "v21-from-submod",
+                    scope="core",
+                    source_ref="zhiyi/runner.py",
+                    summary="from zhiyi.sandbox import backend",
+                    data={
+                        "imports": ["zhiyi.sandbox"],
+                        "direct_imports": [],
+                        "from_imports": {"zhiyi.sandbox": ["backend"]},
+                    },
+                ),
+                # Zero noise: pure symbol import from zhiyi.sandbox
+                _make_fact(
+                    "v21-pure-symbol",
+                    scope="core",
+                    source_ref="zhiyi/errors.py",
+                    summary="from zhiyi.sandbox import SandboxError",
+                    data={
+                        "imports": ["zhiyi.sandbox"],
+                        "direct_imports": [],
+                        "from_imports": {"zhiyi.sandbox": ["SandboxError"]},
+                    },
+                ),
+                # Candidate Rule 2 (direct ancestor import): import zhiyi.sandbox
+                _make_fact(
+                    "v21-direct-parent",
+                    scope="core",
+                    source_ref="zhiyi/app.py",
+                    summary="import zhiyi.sandbox",
+                    data={
+                        "imports": ["zhiyi.sandbox"],
+                        "direct_imports": ["zhiyi.sandbox"],
+                        "from_imports": {},
+                    },
+                ),
+                # Candidate Rule 2 (nested from grand import pkg): from zhiyi import sandbox
+                _make_fact(
+                    "v21-from-grand",
+                    scope="tests",
+                    source_ref="tests/test_sandbox.py",
+                    summary="from zhiyi import sandbox",
+                    data={
+                        "imports": ["zhiyi"],
+                        "direct_imports": [],
+                        "from_imports": {"zhiyi": ["sandbox"]},
+                    },
+                ),
+                # Candidate Rule 3 (wildcard ancestor import): from zhiyi.sandbox import *
+                _make_fact(
+                    "v21-wildcard",
+                    scope="core",
+                    source_ref="zhiyi/compat.py",
+                    summary="from zhiyi.sandbox import *",
+                    data={
+                        "imports": ["zhiyi.sandbox"],
+                        "direct_imports": [],
+                        "from_imports": {"zhiyi.sandbox": ["*"]},
+                    },
+                ),
+                # Candidate Rule 4 (legacy v2.0 catalog, no from_imports): imports zhiyi.sandbox
+                _make_fact(
+                    "v21-legacy",
+                    scope="core",
+                    source_ref="zhiyi/legacy.py",
+                    summary="Legacy v2.0 fact importing zhiyi.sandbox",
+                    data={
+                        "imports": ["zhiyi.sandbox"],
+                    },
+                ),
+                # src/ layout confirmed hit: from lib import m
+                _make_fact(
+                    "v21-src-consumer",
+                    scope="core",
+                    source_ref="src/app/main.py",
+                    summary="from lib import m",
+                    data={
+                        "imports": ["lib"],
+                        "direct_imports": [],
+                        "from_imports": {"lib": ["m"]},
+                    },
+                ),
+                # Candidate Rule 1 (unverified exact-name from import for .so / external / ignored)
+                _make_fact(
+                    "v21-unverified-so",
+                    scope="core",
+                    source_ref="zhiyi/native.py",
+                    summary="from pkg import helper (.so not in catalog)",
+                    data={
+                        "imports": ["pkg"],
+                        "direct_imports": [],
+                        "from_imports": {"pkg": ["helper"]},
+                    },
+                ),
+                # Candidate Rule 2 on external/ignored subpackage (anc NOT in known_modules)
+                _make_fact(
+                    "v21-ext-grand",
+                    scope="core",
+                    source_ref="zhiyi/ext_client.py",
+                    summary="from ext import pkg",
+                    data={
+                        "imports": ["ext"],
+                        "direct_imports": [],
+                        "from_imports": {"ext": ["pkg"]},
+                    },
+                ),
+                # Single-segment target consumer
+                _make_fact(
+                    "v21-os",
+                    scope="core",
+                    source_ref="zhiyi/util.py",
+                    summary="import os",
+                    data={
+                        "imports": ["os"],
+                        "direct_imports": ["os"],
+                        "from_imports": {},
+                    },
+                ),
+            ],
+        }
+    }
+
+
+def test_v21_confirmed_from_submodule_and_zero_noise_for_pure_symbol() -> None:
+    catalog = _v21_catalog()
+    res = find_importers(catalog, "zhiyi.sandbox.backend")
+
+    # Confirmed hit via Rule 2 (from zhiyi.sandbox import backend, verified in known_modules)
+    assert [f["fact_id"] for f in res["facts"]] == ["v21-from-submod"]
+    assert res["total_matched"] == 1
+    assert res["returned"] == 1
+    assert res["truncated"] is False
+
+    # Candidates: direct parent, from grand import pkg, wildcard, legacy;
+    # pure symbol import (v21-pure-symbol) MUST NOT appear in either list!
+    candidate_ids = [f["fact_id"] for f in res["parent_candidates"]]
+    assert candidate_ids == [
+        "v21-direct-parent",
+        "v21-from-grand",
+        "v21-wildcard",
+        "v21-legacy",
+    ]
+    assert "v21-pure-symbol" not in candidate_ids
+    assert "v21-from-submod" not in candidate_ids
+    assert res["parent_candidates_total"] == 4
+    assert res["parent_candidates_returned"] == 4
+    assert res["parent_candidates_truncated"] is False
+
+
+def test_v21_pure_symbol_import_only_produces_zero_noise_and_seven_key_dict() -> None:
+    catalog = {
+        "subcategories": {
+            "interfaces.modules": [
+                _make_fact("m-1", source_ref="zhiyi/sandbox/backend.py"),
+            ],
+            "interfaces.imports": [
+                _make_fact(
+                    "sym-only",
+                    source_ref="zhiyi/errors.py",
+                    data={
+                        "imports": ["zhiyi.sandbox"],
+                        "direct_imports": [],
+                        "from_imports": {"zhiyi.sandbox": ["SandboxError"]},
+                    },
+                ),
+            ],
+        }
+    }
+    res = find_importers(catalog, "zhiyi.sandbox.backend")
+    assert res == {
+        "keys": ["interfaces.imports"],
+        "scope": None,
+        "path_prefix": "zhiyi.sandbox.backend",
+        "total_matched": 0,
+        "returned": 0,
+        "truncated": False,
+        "facts": [],
+    }
+    assert "parent_candidates" not in res
+
+
+def test_v21_src_layout_confirmed_hit_and_src_init_not_stripped_to_empty() -> None:
+    catalog = _v21_catalog()
+
+    # Querying importable module "lib.m" confirms `from lib import m` via src/lib/m.py
+    res = find_importers(catalog, "lib.m")
+    assert [f["fact_id"] for f in res["facts"]] == ["v21-src-consumer"]
+    assert res["total_matched"] == 1
+    assert "parent_candidates" not in res
+
+    # Querying "src/lib/m.py" normalizes to "src.lib.m" (does not strip src. from target)
+    src_path_res = find_importers(catalog, "src/lib/m.py")
+    assert src_path_res["path_prefix"] == "src.lib.m"
+    assert src_path_res["total_matched"] == 0
+    assert "parent_candidates" not in src_path_res
+
+
+def test_v21_known_modules_derived_from_interfaces_imports_source_ref_too() -> None:
+    # Even when interfaces.modules is absent, .py source_ref in interfaces.imports populates known_modules
+    catalog = {
+        "subcategories": {
+            "interfaces.imports": [
+                _make_fact(
+                    "self-mod",
+                    source_ref="pkg/sub.py",
+                    data={"imports": [], "direct_imports": [], "from_imports": {}},
+                ),
+                _make_fact(
+                    "caller",
+                    source_ref="pkg/caller.py",
+                    data={
+                        "imports": ["pkg"],
+                        "direct_imports": [],
+                        "from_imports": {"pkg": ["sub"]},
+                    },
+                ),
+            ],
+        }
+    }
+    res = find_importers(catalog, "pkg.sub")
+    assert [f["fact_id"] for f in res["facts"]] == ["caller"]
+    assert res["total_matched"] == 1
+    assert "parent_candidates" not in res
+
+
+def test_v21_unverified_exact_from_import_is_fail_closed_parent_candidate() -> None:
+    # Candidate Rule 1: pkg/helper.so is NOT in catalog -> unconfirmed candidate, NOT dropped
+    catalog = _v21_catalog()
+    res = find_importers(catalog, "pkg.helper")
+
+    assert res["facts"] == []
+    assert res["total_matched"] == 0
+    assert res["returned"] == 0
+    assert res["truncated"] is False
+    assert [f["fact_id"] for f in res["parent_candidates"]] == ["v21-unverified-so"]
+    assert res["parent_candidates_total"] == 1
+    assert res["parent_candidates_returned"] == 1
+    assert res["parent_candidates_truncated"] is False
+
+
+def test_v21_external_from_grand_import_pkg_is_parent_candidate_without_known_modules() -> None:
+    # Candidate Rule 2: `from ext import pkg` when querying `ext.pkg.sub` (ext.pkg NOT in known_modules)
+    catalog = _v21_catalog()
+    res = find_importers(catalog, "ext.pkg.sub")
+
+    assert res["facts"] == []
+    assert res["total_matched"] == 0
+    assert [f["fact_id"] for f in res["parent_candidates"]] == ["v21-ext-grand"]
+    assert res["parent_candidates_total"] == 1
+    assert res["parent_candidates_returned"] == 1
+    assert res["parent_candidates_truncated"] is False
+
+
+def test_v21_legacy_catalog_explicit_none_from_imports_fallback() -> None:
+    catalog = {
+        "subcategories": {
+            "interfaces.imports": [
+                _make_fact(
+                    "legacy-none",
+                    source_ref="a.py",
+                    data={"imports": ["pkg.sub"], "from_imports": None},
+                ),
+                _make_fact(
+                    "legacy-sibling",
+                    source_ref="b.py",
+                    data={"imports": ["pkg.sub.other"]},
+                ),
+            ]
+        }
+    }
+    res = find_importers(catalog, "pkg.sub.target")
+    assert res["total_matched"] == 0
+    assert [f["fact_id"] for f in res["parent_candidates"]] == ["legacy-none"]
+
+
+def test_v21_single_segment_target_never_emits_parent_candidates_keys() -> None:
+    catalog = _v21_catalog()
+    res = find_importers(catalog, "os")
+
+    assert [f["fact_id"] for f in res["facts"]] == ["v21-os"]
+    assert res["total_matched"] == 1
+    assert set(res.keys()) == {
+        "keys",
+        "scope",
+        "path_prefix",
+        "total_matched",
+        "returned",
+        "truncated",
+        "facts",
+    }
+
+
+def test_v21_confirmed_excluded_before_limit_slicing_and_independent_candidate_limit() -> None:
+    catalog = {
+        "subcategories": {
+            "interfaces.modules": [
+                _make_fact("m-1", source_ref="zhiyi/sandbox/backend.py"),
+            ],
+            "interfaces.imports": [
+                # Confirmed #1 (also has direct_imports of ancestor -> would match Candidate Rule 2 if not excluded)
+                _make_fact(
+                    "conf-1",
+                    scope="core",
+                    source_ref="a.py",
+                    data={
+                        "imports": ["zhiyi.sandbox.backend", "zhiyi.sandbox"],
+                        "direct_imports": ["zhiyi.sandbox"],
+                        "from_imports": {},
+                    },
+                ),
+                # Confirmed #2 (truncated out when limit=1, but MUST still be excluded from parent_candidates!)
+                _make_fact(
+                    "conf-2",
+                    scope="core",
+                    source_ref="b.py",
+                    data={
+                        "imports": ["zhiyi.sandbox"],
+                        "direct_imports": ["zhiyi.sandbox"],
+                        "from_imports": {"zhiyi.sandbox": ["backend"]},
+                    },
+                ),
+                # Candidate #1
+                _make_fact(
+                    "cand-1",
+                    scope="core",
+                    source_ref="c.py",
+                    data={
+                        "imports": ["zhiyi.sandbox"],
+                        "direct_imports": ["zhiyi.sandbox"],
+                        "from_imports": {},
+                    },
+                ),
+                # Candidate #2 (duplicate fact_id of cand-1 -> deduped)
+                _make_fact(
+                    "cand-1",
+                    scope="core",
+                    source_ref="c_dup.py",
+                    data={
+                        "imports": ["zhiyi.sandbox"],
+                        "direct_imports": ["zhiyi.sandbox"],
+                        "from_imports": {},
+                    },
+                ),
+                # Candidate #3
+                _make_fact(
+                    "cand-2",
+                    scope="core",
+                    source_ref="d.py",
+                    data={
+                        "imports": ["zhiyi.sandbox"],
+                        "direct_imports": [],
+                        "from_imports": {"zhiyi.sandbox": ["*"]},
+                    },
+                ),
+                # Candidate #4 (different scope -> filtered out when scope="core")
+                _make_fact(
+                    "cand-tests",
+                    scope="tests",
+                    source_ref="tests/test_d.py",
+                    data={
+                        "imports": ["zhiyi.sandbox"],
+                        "direct_imports": ["zhiyi.sandbox"],
+                        "from_imports": {},
+                    },
+                ),
+            ],
+        }
+    }
+
+    res = find_importers(catalog, "zhiyi.sandbox.backend", scope="core", limit=1)
+    assert res["total_matched"] == 2
+    assert res["returned"] == 1
+    assert res["truncated"] is True
+    assert [f["fact_id"] for f in res["facts"]] == ["conf-1"]
+
+    # conf-2 is NOT in parent_candidates even though it was truncated by limit=1;
+    # cand-1 duplicate is deduped; cand-tests is filtered out by scope="core".
+    assert res["parent_candidates_total"] == 2
+    assert res["parent_candidates_returned"] == 1
+    assert res["parent_candidates_truncated"] is True
+    assert [f["fact_id"] for f in res["parent_candidates"]] == ["cand-1"]
+
+
+def test_v21_scope_filtering_applies_to_both_confirmed_and_candidates() -> None:
+    catalog = _v21_catalog()
+    tests_res = find_importers(catalog, "zhiyi.sandbox.backend", scope="tests")
+
+    assert tests_res["scope"] == "tests"
+    assert tests_res["facts"] == []
+    assert tests_res["total_matched"] == 0
+    assert [f["fact_id"] for f in tests_res["parent_candidates"]] == ["v21-from-grand"]
+    assert tests_res["parent_candidates_total"] == 1
+    assert tests_res["parent_candidates_returned"] == 1
+    assert tests_res["parent_candidates_truncated"] is False
+
+
+def test_v21_render_query_result_compact_and_json_with_parent_candidates() -> None:
+    catalog = _v21_catalog()
+    res = find_importers(catalog, "zhiyi.sandbox.backend", scope="core", limit=2)
+
+    compact = render_query_result(res, fmt="compact")
+    expected_compact = "\n".join(
+        [
+            "Query: interfaces.imports | matched=1 returned=1 scope=core path=zhiyi.sandbox.backend",
+            "- [v21-from-submod] (core|verified) zhiyi/runner.py: from zhiyi.sandbox import backend",
+            "Parent-package candidates (unconfirmed): matched=3 returned=2",
+            "- [v21-direct-parent] (core|verified) zhiyi/app.py: import zhiyi.sandbox",
+            "- [v21-wildcard] (core|verified) zhiyi/compat.py: from zhiyi.sandbox import *",
+            "... parent_candidates truncated (1 more; increase --limit)",
+        ]
+    )
+    assert compact == expected_compact
+
+    rendered_json = render_query_result(res, fmt="json")
+    assert rendered_json == json.dumps(res, indent=2, sort_keys=True, ensure_ascii=False)
+    parsed = json.loads(rendered_json)
+    assert parsed["parent_candidates_total"] == 3
+    assert parsed["parent_candidates_returned"] == 2
+    assert parsed["parent_candidates_truncated"] is True
+    assert [f["fact_id"] for f in parsed["parent_candidates"]] == [
+        "v21-direct-parent",
+        "v21-wildcard",
+    ]
+
+
+def test_v21_render_query_result_compact_empty_parent_candidates_identical_to_v20() -> None:
+    res_without = {
+        "keys": ["interfaces.imports"],
+        "scope": None,
+        "path_prefix": "pkg.mod",
+        "total_matched": 0,
+        "returned": 0,
+        "truncated": False,
+        "facts": [],
+    }
+    res_empty = {
+        **res_without,
+        "parent_candidates": [],
+        "parent_candidates_total": 0,
+        "parent_candidates_returned": 0,
+        "parent_candidates_truncated": False,
+    }
+    assert render_query_result(res_empty, fmt="compact") == render_query_result(
+        res_without, fmt="compact"
+    )
+
+
+def test_v21_render_query_result_omitted_parent_candidates_metadata_defaults_safely() -> None:
+    cand = _make_fact(
+        "c-1",
+        scope="core",
+        status="verified",
+        source_ref="a.py",
+        summary="import pkg",
+    )
+    res = {
+        "keys": ["interfaces.imports"],
+        "scope": None,
+        "path_prefix": "pkg.sub",
+        "total_matched": 0,
+        "returned": 0,
+        "truncated": False,
+        "facts": [],
+        "parent_candidates": [cand],
+    }
+    rendered = render_query_result(res, fmt="compact")
+    expected = "\n".join(
+        [
+            "Query: interfaces.imports | matched=0 returned=0 path=pkg.sub",
+            "(no matching facts)",
+            "Parent-package candidates (unconfirmed): matched=1 returned=1",
+            "- [c-1] (core|verified) a.py: import pkg",
+        ]
+    )
+    assert rendered == expected
+
+
+@pytest.mark.parametrize(
+    "bad_extra",
+    [
+        {"parent_candidates": None},
+        {"parent_candidates": "not-a-list"},
+        {"parent_candidates": {}},
+        {"parent_candidates": ()},
+        {"parent_candidates": [], "parent_candidates_total": -1},
+        {"parent_candidates": [], "parent_candidates_total": True},
+        {"parent_candidates": [], "parent_candidates_total": "1"},
+        {"parent_candidates": [], "parent_candidates_returned": -1},
+        {"parent_candidates": [], "parent_candidates_returned": False},
+        {"parent_candidates": [], "parent_candidates_returned": 1.5},
+        {"parent_candidates": [], "parent_candidates_truncated": 1},
+        {"parent_candidates": [], "parent_candidates_truncated": "false"},
+        {"parent_candidates": [], "parent_candidates_truncated": None},
+    ],
+)
+def test_v21_render_query_result_invalid_parent_candidates_raises_value_error(
+    bad_extra: dict[str, object],
+) -> None:
+    base: dict[str, object] = {
+        "keys": ["interfaces.imports"],
+        "total_matched": 0,
+        "returned": 0,
+        "truncated": False,
+        "facts": [],
+    }
+    base.update(bad_extra)
+    with pytest.raises(ValueError):
+        render_query_result(base, fmt="compact")
+    with pytest.raises(ValueError):
+        render_query_result(base, fmt="json")

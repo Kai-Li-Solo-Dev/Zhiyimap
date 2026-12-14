@@ -1,4 +1,4 @@
-"""Pure Python AST signal extraction core (v2.0)."""
+"""Pure Python AST signal extraction core (v2.1)."""
 
 import ast
 from dataclasses import dataclass
@@ -47,11 +47,17 @@ def _validate_rel_path(rel_path: object) -> str:
     return rel_path
 
 
+def _validate_include_import_details(include_import_details: object) -> None:
+    if not isinstance(include_import_details, bool):
+        raise ValueError("include_import_details must be a bool")
+
+
 def _validate_source_inputs(
     rel_path: object,
     scope: object,
     content: object,
     complexity_threshold: object,
+    include_import_details: object = False,
 ) -> None:
     _validate_rel_path(rel_path)
     if not isinstance(scope, str) or scope not in ALLOWED_SCOPES or scope == "tests":
@@ -64,6 +70,7 @@ def _validate_source_inputs(
         or complexity_threshold < 1
     ):
         raise ValueError("complexity_threshold must be an integer >= 1")
+    _validate_include_import_details(include_import_details)
 
 
 def _validate_relative_import_inputs(
@@ -304,6 +311,71 @@ def _collect_all_source_imports(tree: ast.Module, rel_path: str) -> set[str]:
     return imports
 
 
+def _collect_from_import_details(
+    node: ast.ImportFrom,
+    rel_path: str,
+    from_imports: dict[str, set[str]],
+) -> None:
+    base = (
+        (node.module or "")
+        if node.level == 0
+        else resolve_relative_import(rel_path, node.level, node.module)
+    )
+    if not base or base.startswith("."):
+        return
+    names = from_imports.setdefault(base, set())
+    for alias in node.names:
+        names.add(alias.name)
+
+
+def _collect_all_source_import_details(
+    tree: ast.Module,
+    rel_path: str,
+) -> tuple[list[str], dict[str, list[str]]]:
+    direct_imports: set[str] = set()
+    from_imports: dict[str, set[str]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                direct_imports.add(alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            _collect_from_import_details(node, rel_path, from_imports)
+    return (
+        sorted(direct_imports),
+        {k: sorted(from_imports[k]) for k in sorted(from_imports)},
+    )
+
+
+def _make_imports_signal(
+    rel_path: str,
+    scope: str,
+    imports: set[str],
+    tree: ast.Module,
+    include_import_details: bool,
+) -> RawSignal:
+    sorted_imports = sorted(imports)
+    data: dict[str, object] = {"imports": sorted_imports}
+    if include_import_details:
+        direct_imports, from_imports = _collect_all_source_import_details(
+            tree, rel_path
+        )
+        data["direct_imports"] = direct_imports
+        data["from_imports"] = from_imports
+    return RawSignal(
+        category="interfaces",
+        subcategory="interfaces.imports",
+        scope=scope,
+        status="verified",
+        source_ref=rel_path,
+        summary=f"Imports for {rel_path}: {len(sorted_imports)} modules",
+        join_keys=(rel_path,),
+        raw_fingerprint_input=(
+            f"interfaces.imports|{scope}|{rel_path}|" + ",".join(sorted_imports)
+        ),
+        data=data,
+    )
+
+
 def _inspect_top_level_body(
     tree: ast.Module,
     rel_path: str,
@@ -337,8 +409,12 @@ def extract_source_signals(
     scope: str,
     content: str,
     complexity_threshold: int = DEFAULT_COMPLEXITY_THRESHOLD,
+    *,
+    include_import_details: bool = False,
 ) -> tuple[RawSignal, ...]:
-    _validate_source_inputs(rel_path, scope, content, complexity_threshold)
+    _validate_source_inputs(
+        rel_path, scope, content, complexity_threshold, include_import_details
+    )
     if not rel_path.endswith(".py"):
         return (_make_unparseable_non_python_signal(rel_path, scope),)
     try:
@@ -396,21 +472,9 @@ def extract_source_signals(
         )
 
     if imports:
-        sorted_imports = sorted(imports)
         signals.append(
-            RawSignal(
-                category="interfaces",
-                subcategory="interfaces.imports",
-                scope=scope,
-                status="verified",
-                source_ref=rel_path,
-                summary=f"Imports for {rel_path}: {len(sorted_imports)} modules",
-                join_keys=(rel_path,),
-                raw_fingerprint_input=(
-                    f"interfaces.imports|{scope}|{rel_path}|"
-                    + ",".join(sorted_imports)
-                ),
-                data={"imports": sorted_imports},
+            _make_imports_signal(
+                rel_path, scope, imports, tree, include_import_details
             )
         )
 

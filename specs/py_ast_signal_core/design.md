@@ -1,10 +1,10 @@
-# Design: `py_ast_signal_core` (v2.0)
+# Design: `py_ast_signal_core` (v2.1)
 
 ## 1. Module Overview & Constraints
 - **Module**: `py_ast_signal_core.py`
 - **Python**: 3.11+
 - **Allowed Imports (stdlib only)**: `ast`, `dataclasses` (`dataclass`), `re`
-- **Forbidden**: Any file, network, or subprocess I/O; `hashlib` / `sha256`; `fact_id` generation.
+- **Forbidden**: Any file, network, or subprocess I/O; `hashlib` / `sha256`; `fact_id` generation; global repo state (`known_modules`, `build_known_modules`).
 - **Complexity Budget**: Every function and helper in `py_ast_signal_core.py` MUST have AST McCabe cyclomatic complexity `CC <= 8` (strict cap `<= 10`), as measured by `compute_cyclomatic_approx`.
 
 ---
@@ -58,11 +58,15 @@ Raises `ValueError` if any of the following hold:
 
 Returns `rel_path`.
 
-### `_validate_source_inputs(rel_path: object, scope: object, content: object, complexity_threshold: object) -> None` (CC <= 8)
+### `_validate_include_import_details(include_import_details: object) -> None` (CC <= 2) *(v2.1)*
+1. Raise `ValueError("include_import_details must be a bool")` if `not isinstance(include_import_details, bool)`. (Rejects `int` such as `0`/`1`, `str` such as `"true"`, `None`, etc.)
+
+### `_validate_source_inputs(rel_path: object, scope: object, content: object, complexity_threshold: object, include_import_details: object = False) -> None` (CC <= 8) *(v2.1)*
 1. Call `_validate_rel_path(rel_path)`.
 2. Raise `ValueError` if `not isinstance(scope, str)` or `scope not in ALLOWED_SCOPES` or `scope == "tests"`. (Rejects `"ignored"`, `"tests"`, unknown scopes, empty strings, and non-strings.)
 3. Raise `ValueError` if `not isinstance(content, str)`.
 4. Raise `ValueError` if `isinstance(complexity_threshold, bool)` or `not isinstance(complexity_threshold, int)` or `complexity_threshold < 1`.
+5. Call `_validate_include_import_details(include_import_details)` (delegated to keep `_validate_source_inputs` at `CC <= 8` while validating upfront before non-Python or `ast.parse` handling).
 
 ### `_validate_relative_import_inputs(rel_path: object, level: object, module: object) -> None` (CC <= 6)
 1. Call `_validate_rel_path(rel_path)`.
@@ -130,8 +134,8 @@ Returns `rel_path`.
 
 ---
 
-### 4.3 `extract_source_signals(rel_path: str, scope: str, content: str, complexity_threshold: int = DEFAULT_COMPLEXITY_THRESHOLD) -> tuple[RawSignal, ...]` (CC <= 6)
-- **Validation**: Call `_validate_source_inputs(rel_path, scope, content, complexity_threshold)`.
+### 4.3 `extract_source_signals(rel_path: str, scope: str, content: str, complexity_threshold: int = DEFAULT_COMPLEXITY_THRESHOLD, *, include_import_details: bool = False) -> tuple[RawSignal, ...]` (CC <= 6) *(v2.1)*
+- **Validation**: Call `_validate_source_inputs(rel_path, scope, content, complexity_threshold, include_import_details)`.
 
 - **Branch 1: Non-Python source file (`not rel_path.endswith(".py")`)**
   - Delegate to `_make_unparseable_non_python_signal(rel_path, scope)` (CC <= 3):
@@ -193,18 +197,34 @@ Returns `rel_path`.
         - If `cc >= threshold`, append `_make_complexity_signal(rel_path, scope, f"{cls_node.name}.{member.name}", cc, threshold, member.lineno)`.
     - Return `(pubs, method_count, local_max_cc, hotspots)`.
   - Helper `_collect_source_import_from(node: ast.ImportFrom, rel_path: str, imports: set[str]) -> None` (CC <= 6):
+    - Unchanged from v2.0 (guarantees zero `imports` / `fact_id` churn):
     - If `node.level == 0`: add `node.module or ""` to `imports` and return.
-    - If `node.module is not None`: add `resolve_relative_import(rel_path, node.level, node.module)` to `imports` and return. (Handles both named and wildcard imports when a module is named, e.g. `from .base_coder import Coder` and `from .star_mod import *` both resolve to `"aider.coders.<mod>"`.)
-    - Otherwise (`node.level > 0` and `node.module is None`): iterate `alias` in `node.names`; if `alias.name != "*"`, add `resolve_relative_import(rel_path, node.level, alias.name)` to `imports`. (Uses `alias.name`, not `alias.asname`; skips `"*"` wildcard so a file containing only `from . import *`—whether top-level or inside a function/block—produces an empty `imports` set and emits no `interfaces.imports` signal; root-escaping relative imports such as `from .... import esc_alias` fall back to `"....esc_alias"`.)
+    - If `node.module is not None`: add `resolve_relative_import(rel_path, node.level, node.module)` to `imports` and return.
+    - Otherwise (`node.level > 0` and `node.module is None`): iterate `alias` in `node.names`; if `alias.name != "*"`, add `resolve_relative_import(rel_path, node.level, alias.name)` to `imports`.
   - Helper `_collect_source_import(node: ast.Import | ast.ImportFrom, rel_path: str, imports: set[str]) -> None` (CC <= 3):
     - If `isinstance(node, ast.Import)`: for each `alias` in `node.names`, add `alias.name` to `imports`.
     - Else (`ast.ImportFrom`): call `_collect_source_import_from(node, rel_path, imports)`.
   - Helper `_collect_all_source_imports(tree: ast.Module, rel_path: str) -> set[str]` (CC <= 3) *(v1.2)*:
-    - Initialize `imports: set[str] = set()`.
-    - Traverse `node` in `ast.walk(tree)`:
-      - If `isinstance(node, (ast.Import, ast.ImportFrom))`: call `_collect_source_import(node, rel_path, imports)`.
-    - Collects all module imports regardless of nesting depth: top-level imports, function-local / lazy imports inside `def` / `async def` and nested functions, method-local imports inside class methods, and conditional / guarded imports inside `if TYPE_CHECKING:`, `if`/`else`, `try`/`except`/`finally`, `with`, or `match` blocks, with all relative imports resolved via `resolve_relative_import` and deduplicated across the module.
+    - Traverse `node` in `ast.walk(tree)` calling `_collect_source_import` for every `ast.Import` / `ast.ImportFrom` regardless of nesting depth.
     - Return `imports`.
+  - Helper `_collect_from_import_details(node: ast.ImportFrom, rel_path: str, from_imports: dict[str, set[str]]) -> None` (CC <= 6) *(v2.1)*:
+    - Compute `base = (node.module or "") if node.level == 0 else resolve_relative_import(rel_path, node.level, node.module)`.
+    - If `not base or base.startswith(".")`: return (omits empty, dot-only, and root-escaped bases such as `"."`, `".."`, `"..."`, `"...x"` from `from_imports` keys).
+    - Obtain `names = from_imports.setdefault(base, set())` and add `alias.name` (verbatim, including `"*"`, ignoring `alias.asname`) for every `alias` in `node.names`.
+  - Helper `_collect_all_source_import_details(tree: ast.Module, rel_path: str) -> tuple[list[str], dict[str, list[str]]]` (CC <= 5) *(v2.1)*:
+    - Initialize `direct_imports: set[str] = set()` and `from_imports: dict[str, set[str]] = {}`.
+    - Traverse `node` in `ast.walk(tree)`:
+      - If `isinstance(node, ast.Import)`: for each `alias` in `node.names`, add `alias.name` (ignoring `alias.asname`) to `direct_imports`.
+      - Else if `isinstance(node, ast.ImportFrom)`: call `_collect_from_import_details(node, rel_path, from_imports)`.
+    - Return `(sorted(direct_imports), {k: sorted(from_imports[k]) for k in sorted(from_imports)})`.
+  - Helper `_make_imports_signal(rel_path: str, scope: str, imports: set[str], tree: ast.Module, include_import_details: bool) -> RawSignal` (CC <= 2) *(v2.1)*:
+    - `sorted_imports = sorted(imports)`
+    - `data: dict[str, object] = {"imports": sorted_imports}`
+    - If `include_import_details`:
+      - `direct_imports, from_imports = _collect_all_source_import_details(tree, rel_path)`
+      - `data["direct_imports"] = direct_imports`
+      - `data["from_imports"] = from_imports`
+    - Construct `RawSignal` with `summary`, `join_keys`, and `raw_fingerprint_input` derived **solely** from `sorted_imports` (100% identical to v2.0 whether `include_import_details` is `False` or `True`).
   - Helper `_inspect_top_level_body(tree: ast.Module, rel_path: str, scope: str, threshold: int) -> tuple[list[str], int, int, list[RawSignal]]` (CC <= 4):
     - Initialize `pub_symbols: list[str] = []`, `func_count = 0`, `max_cc = 0`, `hotspots: list[RawSignal] = []`.
     - Walk `node` in `tree.body` in source order (public API, function counting, and complexity hotspots remain strictly top-level functions and direct class methods—nested functions and definitions inside conditional/try blocks are NOT counted):
@@ -227,12 +247,14 @@ Returns `rel_path`.
        - `raw_fingerprint_input = f"interfaces.public_api|{scope}|{rel_path}|" + ",".join(pub_symbols)`
        - `data = {"symbols": list(pub_symbols)}` (in source declaration order)
     3. **1 `interfaces.imports` (only if `imports` is non-empty)**:
-       - `sorted_imports = sorted(imports)`
+       - Emitted via `_make_imports_signal(rel_path, scope, imports, tree, include_import_details)`.
        - `category = "interfaces"`, `subcategory = "interfaces.imports"`, `scope = scope`, `status = "verified"`, `source_ref = rel_path`
        - `summary = f"Imports for {rel_path}: {len(sorted_imports)} modules"`
        - `join_keys = (rel_path,)`
        - `raw_fingerprint_input = f"interfaces.imports|{scope}|{rel_path}|" + ",".join(sorted_imports)`
-       - `data = {"imports": sorted_imports}`
+       - `data`:
+         - When `include_import_details=False`: `{"imports": sorted_imports}`
+         - When `include_import_details=True`: `{"imports": sorted_imports, "direct_imports": sorted_direct_imports, "from_imports": sorted_from_imports}`
     4. **All `hotspots.complexity` signals in source line order** (for both top-level functions and class methods, including private ones with `cc >= complexity_threshold`).
 
 ---
@@ -304,6 +326,7 @@ Returns `rel_path`.
 | Function | Max CC |
 |---|---|
 | `_validate_rel_path` | 7 |
+| `_validate_include_import_details` | 2 |
 | `_validate_source_inputs` | 8 |
 | `_validate_relative_import_inputs` | 6 |
 | `_validate_test_ref_inputs` | 6 |
@@ -322,6 +345,9 @@ Returns `rel_path`.
 | `_collect_source_import_from` | 6 |
 | `_collect_source_import` | 3 |
 | `_collect_all_source_imports` | 3 |
+| `_collect_from_import_details` | 6 |
+| `_collect_all_source_import_details` | 5 |
+| `_make_imports_signal` | 2 |
 | `_inspect_top_level_body` | 4 |
 | `extract_source_signals` | 6 |
 | `_collect_import_refs` | 2 |

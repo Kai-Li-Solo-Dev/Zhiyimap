@@ -169,7 +169,7 @@ def _scan_repo(repo: pathlib.Path, *, git_commits: int = 30) -> dict[str, object
                 test_py_paths.append(rel)
                 all_test_refs.update(pasc.extract_test_references(rel, txt, cli_entrypoints=cli_entrypoints))
             else:
-                raw_signals.extend(pasc.extract_source_signals(rel, scope, txt))
+                raw_signals.extend(pasc.extract_source_signals(rel, scope, txt, include_import_details=True))
                 if scope == "core":
                     core_py_paths.append(rel)
         elif (
@@ -183,13 +183,42 @@ def _scan_repo(repo: pathlib.Path, *, git_commits: int = 30) -> dict[str, object
             raw_signals.extend(pasc.extract_source_signals(rel, scope, ""))
 
     raw_signals.extend(ecc.build_env_signals(tuple(env_obs)))
+    known_core_modules: set[str] = set()
+    for rel in core_py_paths:
+        dotted = (rel[:-3] if rel.endswith(".py") else rel).replace("/", ".")
+        if dotted.endswith(".__init__"):
+            dotted = dotted[: -len(".__init__")]
+        elif dotted == "__init__":
+            dotted = ""
+        if not dotted:
+            continue
+        known_core_modules.add(dotted)
+        if dotted.startswith("src.") and len(dotted) > 4:
+            known_core_modules.add(dotted[4:])
+
     core_imported_modules: set[str] = set()
     for sig in raw_signals:
         if getattr(sig, "subcategory", "") == "interfaces.imports" and getattr(sig, "scope", "") == "core":
-            mods = getattr(sig, "data", {}).get("imports", ())
+            data = getattr(sig, "data", {})
+            if not isinstance(data, dict):
+                continue
+            mods = data.get("imports", ())
             for m in mods:
                 if isinstance(m, str) and m.strip():
                     core_imported_modules.add(m.strip())
+            from_imports = data.get("from_imports")
+            if isinstance(from_imports, dict):
+                for base, names in from_imports.items():
+                    if not isinstance(base, str) or not base.strip() or not isinstance(names, (list, tuple)):
+                        continue
+                    base_s = base.strip()
+                    for name in names:
+                        if isinstance(name, str) and name != "*":
+                            name_s = name.strip()
+                            if name_s and name_s != "*":
+                                cand = f"{base_s}.{name_s}"
+                                if cand in known_core_modules:
+                                    core_imported_modules.add(cand)
 
     raw_signals.extend(
         pasc.find_unreferenced_core_modules(
