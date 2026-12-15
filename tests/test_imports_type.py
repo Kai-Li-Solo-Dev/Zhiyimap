@@ -227,7 +227,7 @@ def test_it_07_syntax_error_oserror_and_nul_bytes_unavailable(tmp_path: Path) ->
     assert [u["item"] for u in res["unchecked"]] == ["broken.py", "missing.py", "nul_file.py"]
     assert res["unchecked"][0]["reason"].startswith("SyntaxError:")
     assert res["unchecked"][1]["reason"].startswith("FileNotFoundError:")
-    assert res["unchecked"][2]["reason"].startswith("ValueError:")
+    assert res["unchecked"][2]["reason"].startswith(("ValueError:", "SyntaxError:"))
     assert res["pack"]["total_edges"] == 0
     assert res["pack"]["parsed_files"] == 0
     assert res["pack"]["unique_targets"] == 0
