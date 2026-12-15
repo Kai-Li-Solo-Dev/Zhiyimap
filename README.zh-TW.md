@@ -97,7 +97,7 @@ zhiyimap verify-report catalog.json report.md --min-citations 1
 - **Layer 1（`zhiyimap/types/`）**：11 個純標準函式庫 Type 模組（每函式 `CC <= 6`、`nesting <= 2`、`lines <= 25`，嚴格由上而下 DAG）。
 - **Layer 3（`zhiyimap/cli.py`）**：薄型 CLI I/O 外殼（`CC <= 8`，統一全掃描預設、自動合併 `compile_commands.json`、`--intake`、選用 `--only` 與獨立 `ingest`）。
 - **Layer 4（`SKILL.md`）**：簡短聚焦的 Agent 操作指引。
-- **驗證收據**：15 個鎖定單元（`291` 個 AST 鎖定函式）、`366` 項單元測試全數通過（`pytest -p no:anyio -q`）。
+- **驗證收據**：15 個鎖定單元（`291` 個 AST 鎖定函式）、`368` 項單元測試全數通過（`pytest -p no:anyio -q`）。
 - 同屬 [Zhiyi](https://github.com/Kai-Li-Solo-Dev/Zhiyi) 工具鏈，與 [Zhiyilink](https://github.com/Kai-Li-Solo-Dev/Zhiyilink)、[Zhiyienv](https://github.com/Kai-Li-Solo-Dev/Zhiyienv)、[Zhiyimail](https://github.com/Kai-Li-Solo-Dev/Zhiyimail) 並肩協作。
 
 ## 授權條款

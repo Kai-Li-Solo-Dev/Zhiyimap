@@ -61,7 +61,7 @@ def _assert_properties(result: dict[str, object]) -> None:
     for fact in facts:
         data = fact["data"]
         expected_id = hashlib.sha1(
-            f"{data['path']}:{data['qualname']}".encode("utf-8")
+            f"{data['path']}:{data['qualname']}:{data['line']}".encode("utf-8")
         ).hexdigest()[:12]
         assert fact["fact_id"] == expected_id
         assert len(fact["fact_id"]) == 12
@@ -367,3 +367,21 @@ def test_all_non_python_code_exts_disclosed(tmp_path: Path) -> None:
     for ext, item in zip(sorted(NON_PYTHON_CODE_EXTS), result["unchecked"], strict=True):
         assert item == {"item": f"sample{ext}", "reason": f"no_language_provider:{ext}"}
     _assert_properties(result)
+
+
+def test_st_property_setter_distinct_fact_ids(tmp_path: Path) -> None:
+    src = tmp_path / "prop.py"
+    src.write_text(
+        "class Box:\n"
+        "    @property\n"
+        "    def value(self):\n"
+        "        return 1\n"
+        "    @value.setter\n"
+        "    def value(self, v):\n"
+        "        pass\n",
+        encoding="utf-8",
+    )
+    files_env = _make_files_envelope([_file_fact("prop.py")])
+    env = collect_symbols(tmp_path, files_env)
+    ids = [f["fact_id"] for f in env["facts"]]
+    assert len(ids) == len(set(ids)) == 3

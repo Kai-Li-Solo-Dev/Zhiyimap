@@ -62,7 +62,7 @@ def _assert_properties(envelope: dict[str, object]) -> None:
     for fact in facts:
         fid = fact["fact_id"]
         data = fact["data"]
-        expected_id = hashlib.sha1(f"{data['path']}:{data['qualname']}".encode("utf-8")).hexdigest()[:12]
+        expected_id = hashlib.sha1(f"{data['path']}:{data['qualname']}:{data['line']}".encode("utf-8")).hexdigest()[:12]
         assert fid == expected_id
         assert len(fid) == 12
         assert ":" not in fid
@@ -450,3 +450,21 @@ def test_ct_14_pep263_non_utf8_python_file_parsed_cleanly(tmp_path: Path) -> Non
         },
     ]
     _assert_properties(result)
+
+
+def test_ct_property_setter_distinct_fact_ids(tmp_path: Path) -> None:
+    src = tmp_path / "prop.py"
+    src.write_text(
+        "class Box:\n"
+        "    @property\n"
+        "    def value(self):\n"
+        "        return 1\n"
+        "    @value.setter\n"
+        "    def value(self, v):\n"
+        "        pass\n",
+        encoding="utf-8",
+    )
+    files_env = _make_files_envelope([{"path": "prop.py", "ext": ".py"}])
+    env = collect_complexity(tmp_path, files_env)
+    ids = [f["fact_id"] for f in env["facts"]]
+    assert len(ids) == len(set(ids)) == 2

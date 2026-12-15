@@ -65,8 +65,8 @@ def _resolve_file_path(root: Path, posix_path: str) -> Path:
     return root.joinpath(*posix_path.split("/"))
 
 
-def _compute_fact_id(posix_path: str, qualname: str) -> str:
-    return hashlib.sha1(f"{posix_path}:{qualname}".encode("utf-8")).hexdigest()[:12]
+def _compute_fact_id(posix_path: str, qualname: str, line: int) -> str:
+    return hashlib.sha1(f"{posix_path}:{qualname}:{line}".encode("utf-8")).hexdigest()[:12]
 
 
 def _process_file_fact(
@@ -114,7 +114,7 @@ def _make_function_fact(
 ) -> dict[str, object]:
     end_line = node.end_lineno or node.lineno
     return {
-        "fact_id": _compute_fact_id(posix_path, qualname),
+        "fact_id": _compute_fact_id(posix_path, qualname, node.lineno),
         "source_ref": posix_path,
         "data": {
             "path": posix_path,

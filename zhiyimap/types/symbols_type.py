@@ -68,8 +68,8 @@ def _extract_file_meta(entry: object) -> tuple[str, str, bool]:
     return posix_path, lowercase_ext, bool(data.get("is_symlink", False))
 
 
-def _compute_fact_id(posix_path: str, qualname: str) -> str:
-    payload = f"{posix_path}:{qualname}".encode("utf-8")
+def _compute_fact_id(posix_path: str, qualname: str, line: int) -> str:
+    payload = f"{posix_path}:{qualname}:{line}".encode("utf-8")
     return hashlib.sha1(payload).hexdigest()[:12]
 
 
@@ -88,7 +88,7 @@ def _make_symbol_fact(
     posix_path: str, name: str, qualname: str, kind: str, line: int, args: list[str]
 ) -> dict[str, object]:
     return {
-        "fact_id": _compute_fact_id(posix_path, qualname),
+        "fact_id": _compute_fact_id(posix_path, qualname, line),
         "source_ref": posix_path,
         "data": {
             "path": posix_path,
