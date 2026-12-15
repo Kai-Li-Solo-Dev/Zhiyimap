@@ -130,21 +130,42 @@ def _collect_all_types(
     return envelopes
 
 
+def _dedup_intake_facts(
+    base_facts: list[dict[str, object]], extra_facts: list[dict[str, object]]
+) -> tuple[list[dict[str, object]], set[str]]:
+    base_refs = {str(f.get("source_ref", "")) for f in base_facts if f.get("source_ref")}
+    kept = [f for f in extra_facts if str(f.get("source_ref", "")) not in base_refs]
+    resolved_refs = {str(f.get("source_ref", "")) for f in kept if f.get("source_ref")}
+    return kept, resolved_refs
+
+
 def _merge_single_envelope(base: dict[str, object], extra: dict[str, object]) -> dict[str, object]:
     if not extra["facts"] and not extra["unchecked"]:
         return base
     if base["provider"] == "skipped":
         return extra
+    kept_facts, resolved_refs = _dedup_intake_facts(list(base["facts"]), list(extra["facts"]))
+    kept_unchecked = [u for u in base["unchecked"] if str(u.get("item", "")) not in resolved_refs]
     providers = [str(base["provider"])]
     if str(extra["provider"]) not in providers:
         providers.append(str(extra["provider"]))
     bucket = {
         "type": base["type"],
         "provider": "+".join(providers),
-        "records": list(base["facts"]) + list(extra["facts"]),
-        "unchecked": list(base["unchecked"]) + list(extra["unchecked"]),
+        "records": list(base["facts"]) + kept_facts,
+        "unchecked": kept_unchecked + list(extra["unchecked"]),
     }
     return materialize_type_envelope(bucket)
+
+
+def _refresh_tests_envelope(envelopes: list[dict[str, object]]) -> list[dict[str, object]]:
+    by_type = {str(e["type"]): e for e in envelopes}
+    tests_env = by_type.get("tests")
+    if not tests_env or tests_env.get("provider") == "skipped":
+        return envelopes
+    derived = collect_tests(by_type["files"], by_type["symbols"])
+    refreshed = _merge_single_envelope(derived, tests_env)
+    return [refreshed if e["type"] == "tests" else e for e in envelopes]
 
 
 def _merge_intake_payloads(
@@ -154,7 +175,7 @@ def _merge_intake_payloads(
     for payload in payloads:
         routed = receive_and_route(payload, registered_types=REGISTERED_TYPES)
         merged = [_merge_single_envelope(b, e) for b, e in zip(merged, routed)]
-    return merged
+    return _refresh_tests_envelope(merged)
 
 
 def _discover_intake_payloads(repo_root: Path, extra_paths: list[str]) -> list[object]:

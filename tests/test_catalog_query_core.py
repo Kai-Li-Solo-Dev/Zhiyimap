@@ -452,3 +452,24 @@ def test_input_catalog_is_not_mutated_by_queries_or_caller_edits() -> None:
     imp_res["importers"][0]["data"]["imports"].append("mutated")
 
     assert catalog == snapshot
+
+
+def test_cqc04_find_importers_matches_relative_and_prefixed_targets() -> None:
+    catalog = {
+        "schema_version": "3.0",
+        "types": {
+            "imports": _envelope(
+                "imports",
+                facts=[
+                    {"fact_id": "aaa000000001", "source_ref": "a.py", "data": {"target": "serve.server_parts.engines"}},
+                    {"fact_id": "aaa000000002", "source_ref": "b.py", "data": {"target": ".engines"}},
+                    {"fact_id": "aaa000000003", "source_ref": "c.py", "data": {"target": "my_engines"}},
+                ],
+                provider="python.ast",
+            )
+        },
+    }
+    res = find_importers(catalog, "engines")
+    assert [row["source_ref"] for row in res["importers"]] == ["a.py", "b.py"]
+    res2 = find_importers(catalog, "server_parts.engines")
+    assert [row["source_ref"] for row in res2["importers"]] == ["a.py"]

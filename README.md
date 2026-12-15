@@ -97,7 +97,7 @@ Point your agent to [SKILL.md](SKILL.md). The built-in workflow is four steps:
 - **Layer 1 (`zhiyimap/types/`)**: 11 pure-stdlib Type modules (`CC <= 6`, `nesting <= 2`, `lines <= 25` per function, strict top-down DAG).
 - **Layer 3 (`zhiyimap/cli.py`)**: Thin I/O shell (`CC <= 8`, unified full-scan preset with auto `compile_commands.json`, `--intake`, optional `--only`, and standalone `ingest`).
 - **Layer 4 (`SKILL.md`)**: Short, focused agent operating guide.
-- **Verification**: 15 locked units (`291` AST-locked functions) and `368` passing unit tests (`pytest -p no:anyio -q`).
+- **Verification**: 15 locked units (`291` AST-locked functions) and `370` passing unit tests (`pytest -p no:anyio -q`).
 - Part of the [Zhiyi](https://github.com/Kai-Li-Solo-Dev/Zhiyi) toolchain alongside [Zhiyilink](https://github.com/Kai-Li-Solo-Dev/Zhiyilink), [Zhiyienv](https://github.com/Kai-Li-Solo-Dev/Zhiyienv), and [Zhiyimail](https://github.com/Kai-Li-Solo-Dev/Zhiyimail).
 
 ## License
