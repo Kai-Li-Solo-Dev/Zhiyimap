@@ -227,10 +227,11 @@ def _fact_imports_target(fact: dict[str, object], target: str) -> bool:
     data = fact.get("data")
     if not isinstance(data, dict):
         return False
-    if data.get("target") == target:
-        return True
-    imports = data.get("imports")
-    return isinstance(imports, (list, tuple)) and target in imports
+    suffix = f".{target.lstrip('.')}"
+    raw_imports = data.get("imports")
+    items = list(raw_imports) if isinstance(raw_imports, (list, tuple)) else []
+    items.append(data.get("target"))
+    return any(f".{x.lstrip('.')}".endswith(suffix) for x in items if isinstance(x, str))
 
 
 def _tag_fact(type_id: str, fact: dict[str, object]) -> dict[str, object]:

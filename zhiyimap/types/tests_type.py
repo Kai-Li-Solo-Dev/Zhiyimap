@@ -134,12 +134,12 @@ def _process_file_entry(
     path, ext, is_symlink = _extract_file_meta(entry)
     if is_symlink or not _is_test_file(path, ext):
         return 0
-    if ext != ".py":
+    cases = symbols_by_path.get(path, [])
+    if ext != ".py" and not cases:
         facts.append(_make_test_file_fact(path, ext, 0))
         unchecked.append({"item": path, "reason": f"no_test_symbol_provider:{ext}"})
         file_counts.append((path, 0))
         return 0
-    cases = symbols_by_path.get(path, [])
     facts.append(_make_test_file_fact(path, ext, len(cases)))
     for name, qualname, line in cases:
         facts.append(_make_test_case_fact(path, name, qualname, line))

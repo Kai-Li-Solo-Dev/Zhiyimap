@@ -149,3 +149,32 @@ def test_cli_ingest_single_line_ctags_and_compile_commands(tmp_path: Path, capsy
     capsys.readouterr()
     assert main(["get", str(out_cat), "symbols", "--query", "llama_decode"]) == 0
     assert json.loads(capsys.readouterr().out)["total_matched"] == 1
+
+
+def test_cli_scan_intake_dedups_python_clears_unchecked_and_derives_cpp_tests(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "mixed_repo"
+    repo.mkdir()
+    (repo / "app.py").write_text("def py_fn():\n    return 1\n", encoding="utf-8")
+    (repo / "parser_test.cpp").write_text("void test_parse() {}\n", encoding="utf-8")
+    ctags = tmp_path / "tags.json"
+    ctags.write_text(
+        json.dumps({"_type": "tag", "name": "py_fn", "path": "app.py", "kind": "function", "line": 1})
+        + "\n"
+        + json.dumps({"_type": "tag", "name": "test_parse", "path": "parser_test.cpp", "kind": "function", "line": 1})
+        + "\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "catalog.json"
+    assert main(["scan", str(repo), "--intake", str(ctags), "-o", str(out)]) == 0
+    capsys.readouterr()
+    cat = json.loads(out.read_text(encoding="utf-8"))
+    sym_env = cat["types"]["symbols"]
+    py_syms = [f for f in sym_env["facts"] if f["source_ref"] == "app.py"]
+    cpp_syms = [f for f in sym_env["facts"] if f["source_ref"] == "parser_test.cpp"]
+    assert len(py_syms) == 1
+    assert len(cpp_syms) == 1
+    assert all(u["item"] != "parser_test.cpp" for u in sym_env["unchecked"])
+    test_names = [f["data"].get("name") for f in cat["types"]["tests"]["facts"]]
+    assert "test_parse" in test_names
