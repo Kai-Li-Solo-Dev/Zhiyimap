@@ -97,14 +97,14 @@ zhiyimap verify-report catalog.json report.md --min-citations 1   # exit 0 = 每
 ## GitHub Action
 
 ```yaml
-- uses: Kai-Li-Solo-Dev/Zhiyimap@v3.0.0
+- uses: Kai-Li-Solo-Dev/Zhiyimap@v3.0.1
   with:
     command: scan
     path: .
     out: .zhiyimap/catalog.json
     args: --intake ctags.json          # 選填：其他語言的上游資料
 
-- uses: Kai-Li-Solo-Dev/Zhiyimap@v3.0.0
+- uses: Kai-Li-Solo-Dev/Zhiyimap@v3.0.1
   with:
     command: verify-report
     out: .zhiyimap/catalog.json
