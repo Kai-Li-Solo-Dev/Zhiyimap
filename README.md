@@ -97,14 +97,14 @@ Point the agent to [SKILL.md](SKILL.md). The agent decides how to use the catalo
 ## GitHub Action
 
 ```yaml
-- uses: Kai-Li-Solo-Dev/Zhiyimap@v3.0.0
+- uses: Kai-Li-Solo-Dev/Zhiyimap@v3.0.1
   with:
     command: scan
     path: .
     out: .zhiyimap/catalog.json
     args: --intake ctags.json          # optional: upstream data for other languages
 
-- uses: Kai-Li-Solo-Dev/Zhiyimap@v3.0.0
+- uses: Kai-Li-Solo-Dev/Zhiyimap@v3.0.1
   with:
     command: verify-report
     out: .zhiyimap/catalog.json

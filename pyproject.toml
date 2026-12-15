@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "zhiyimap"
-version = "3.0.0"
+version = "3.0.1"
 description = "Deterministic repository fact collector and two-level query index (Packs + Drill-Up) for humans and AI agents — pure Python 3.11+ stdlib."
 readme = "README.md"
 license = "Apache-2.0"
