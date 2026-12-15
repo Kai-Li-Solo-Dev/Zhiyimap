@@ -1,64 +1,110 @@
-# Zhiyimap v3
+# Zhiyimap
 
-> Zhiyi (執藝) — from Zuo Zhuan (《左傳·襄公十四年》): 「工執藝事以諫」
+> Zhiyi (執藝), from the Zuo Zhuan (《左傳·襄公十四年》): 「工執藝事以諫」
 > "Craftspeople hold fast to their craft to keep things in check."
 
 English | [繁體中文](README.zh-TW.md)
 
-**Deterministic, pure-stdlib repository fact collector and `[type:fact_id]` citation verifier** — turns any repository and upstream toolchain outputs into a single `schema_version: "3.0"` `catalog.json` with compact wide-zone Packs and on-demand Drill-Up before you or your AI agent open a single source file.
+**A portable library catalog for your repository.**
 
-Pure Python 3.11+, zero third-party runtime dependencies. Works standalone from the CLI, in CI as a citation gate, or paired with Claude Code, Cursor, Codex, Gemini, and local small models where context windows are tight.
+Zhiyimap does not read code for you, and it does not judge it. It builds a catalog of what is in a repository, so you or your AI agent can narrow down where to look before opening a single source file.
 
-## Core Design (v3.0)
+1. **Get the catalog.** `scan` turns the repository into one `catalog.json`.
+2. **Read the sections.** `packs` shows a short summary of each of the 11 sections, a few KB in all.
+3. **Pick a section and go up a level.** `get`, `search` and `importers` drill up into the facts you need.
+4. **Narrow the zone.** Repeat until you know which area holds the problem and its answer.
+5. **Work there.** Only now open the source, and only in that area.
 
-- **Unified Full-Scan Preset + Single Top-Level Data Receiver (`scan --intake` / `ingest` / `intake_receiver_core`)** — `zhiyimap scan` always runs a unified full scan across all 11 Types by default, automatically merging `compile_commands.json` / `build/compile_commands.json` (if present) and any `--intake` files (Universal `ctags --output-format=json`, flat tagged streams, or multi-type JSON bundles) into one `catalog.json` so `verify-report` works across every source in one shot. Partial scanning (`--only <types...>`) and standalone `ingest` are optional.
-- **11 Self-Contained Domain Types** — Types never act as compilers. Each Type (`files`, `symbols`, `imports`, `complexity`, `tests`, `git_history`, `git_status`, `env_vars`, `build_config`, `ci_workflows`, `specs`) owns its `{type, status, provider, unchecked, pack, facts}` envelope and produces unprefixed, colon-free `sha1[:12]` `fact_id`s.
-- **Wide-Zone Packs + On-Demand Drill-Up** — `packs` gives an agent a compact, deterministic overview of all 11 Types (each Pack capped at `<= 4096` UTF-8 bytes and `K <= 10` per list field) so it can inspect the whole repository in a few kilobytes, then drill up into exact facts with `get` / `search` / `importers`.
-- **Fail-Closed Honesty** — non-Python source files, unstructured build configs (`Makefile`, `CMakeLists.txt`), unreadable or malformed files, missing `git`, or shallow clones are never guessed with regex; they are surfaced explicitly in each Type's `unchecked` list.
-- **Format-Agnostic Citation Gate** — `verify-report` checks every `[type:fact_id]` citation in any Markdown or plain-text report against `catalog.json` (zero hallucinated or malformed citations).
+Pure Python 3.11+, standard library only, no LLM. The same input always gives the same catalog.
 
-## Quick Start
-
-Requires Python >= 3.11. Zero third-party runtime dependencies.
+## Quick start
 
 ```bash
-# Install from PyPI (or run directly from a clone via `python3 -m zhiyimap ...`)
 pip install zhiyimap
 
-# 1a. Unified full scan (preset): all 11 Types + auto compile_commands.json + optional --intake files
-zhiyimap scan /path/to/repo -o catalog.json
-zhiyimap scan /path/to/cpp-repo --intake ctags.json -o catalog.json
-
-# 1b. Optional: restrict to specific Types (--only) or ingest external output standalone
-zhiyimap scan /path/to/repo --only files git_history -o catalog.json
-ctags --output-format=json -R src/ | zhiyimap ingest - -o catalog.json --repo-name llama.cpp
-
-# 2. Read compact wide-zone Packs for all 11 Types first
-zhiyimap packs catalog.json
-
-# 3. Drill up into specific Types with optional path or keyword filters
-zhiyimap get catalog.json complexity imports --path-prefix src/ --limit 30
-zhiyimap search catalog.json env_vars specs --query TOKEN --limit 20
-
-# 4. Reverse-lookup importers of a module
-zhiyimap importers catalog.json my_package.core --limit 30
-
-# 5. Verify [type:fact_id] citations in an AI-written report (exit 0 = PASS, 1 = FAIL)
-zhiyimap verify-report catalog.json report.md --min-citations 1
+zhiyimap scan . -o catalog.json                   # build the catalog
+zhiyimap packs catalog.json                       # read every section's summary
+zhiyimap get catalog.json complexity --path-prefix src/ --limit 30
+zhiyimap search catalog.json env_vars --query TOKEN
+zhiyimap importers catalog.json my_package.core   # who imports this module
 ```
 
-### GitHub Action (Scan + Citation Gate)
+## Put every book on the shelf
+
+Zhiyimap reads some things itself: Python (with Python's own `ast`), git, the file tree, and structured config files.
+For every other language it does not guess. It takes facts from that language's own toolchain, which you hand to `scan` with `--intake`.
+
+**Give it everything you have.** It is the safe default: nothing you left out can be mistaken for "nothing there". A full scan of a big repository takes about 30 seconds.
+
+```bash
+# Symbols for any language Universal Ctags knows (Rust, Go, C/C++, TypeScript, ...)
+ctags --output-format=json -R . > ctags.json
+zhiyimap scan . --intake ctags.json --intake my-toolchain.json -o catalog.json
+```
+
+`compile_commands.json` (at the root or in `build/`) is picked up automatically. Any other tool's output can fill **any** section through a JSON bundle. Use the same `data` fields Zhiyimap uses for Python, so queries work the same way:
+
+```json
+{
+  "provider": "my-rust-tool",
+  "sources": {
+    "complexity": [{"source_ref": "src/lexer.rs", "data": {"path": "src/lexer.rs", "qualname": "next_token", "cc": 7, "nesting": 2, "lines": 31}}],
+    "imports":    [{"source_ref": "src/main.rs", "data": {"path": "src/main.rs", "target": "std::fs", "kind": "use", "line": 1}}]
+  }
+}
+```
+
+Accepted inputs: Universal Ctags JSON, `compile_commands.json`, a bundle (as above), or a flat record stream (`{"provider": ..., "records": [{"type": ..., "source_ref": ..., "data": {...}}]}`), as a JSON or JSONL file.
+If you write ctags output to a file with `-f`, add `--extras=-p` so the pseudo-tag header lines are left out.
+
+## Empty shelves
+
+A section only lists what it was given. Every file it could not read is named in that section's `unchecked` list, with the reason, for example `no_language_provider:.rs`.
+
+- **Something is `unchecked`:** that shelf is empty. Feed the upstream data for it and scan again.
+- **Every upstream source is in and it still is not there:** it is not in the source. The fix belongs in the source, not in the catalog.
+
+## The 11 sections
+
+| Section | Read by Zhiyimap itself | Fill the rest with `--intake` |
+|---|---|---|
+| `files` | every file: path, extension, size, symlinks | — |
+| `symbols` | Python classes, functions, methods, line spans | Ctags JSON or a bundle, for any language |
+| `imports` | Python imports with line numbers | a bundle |
+| `complexity` | Python per-function CC, nesting, lines | a bundle |
+| `tests` | test files and `test_*` functions, taken from `files` + `symbols` | follows `symbols` |
+| `git_history` | commit churn, most-changed files, files that change together | — |
+| `git_status` | staged, modified, untracked, conflicted paths | — |
+| `env_vars` | `.env*` keys and Python `os.getenv` / `os.environ` reads | a bundle |
+| `build_config` | `pyproject.toml`, `package.json`, `Cargo.toml`, `__main__.py` | `compile_commands.json` (automatic) or a bundle |
+| `ci_workflows` | `.github/workflows/*.yml`: names, triggers, jobs, `run:` commands | — |
+| `specs` | `structure_map.md`, `units/*/spec.md`, `units/*/acceptance.json`, SPEC/REQ/ACC/ADR IDs | a bundle |
+
+Each summary stays under 4 KB with at most 10 items per list, so the whole catalog can be read at a glance.
+
+## Cite what you found
+
+Every fact has an ID. A report written from the catalog can cite facts as `[type:fact_id]`, and `verify-report` checks each citation against the catalog:
+
+```bash
+zhiyimap verify-report catalog.json report.md --min-citations 1   # exit 0 = every citation found
+```
+
+## Use with your AI agent
+
+Point the agent to [SKILL.md](SKILL.md). The agent decides how to use the catalog; Zhiyimap only collects and reports.
+
+## GitHub Action
 
 ```yaml
-- name: Build deterministic v3.0 repo map
-  uses: Kai-Li-Solo-Dev/Zhiyimap@v3.0.0
+- uses: Kai-Li-Solo-Dev/Zhiyimap@v3.0.0
   with:
     command: scan
     path: .
     out: .zhiyimap/catalog.json
+    args: --intake ctags.json          # optional: upstream data for other languages
 
-- name: Verify AI-generated brief against catalog
-  uses: Kai-Li-Solo-Dev/Zhiyimap@v3.0.0
+- uses: Kai-Li-Solo-Dev/Zhiyimap@v3.0.0
   with:
     command: verify-report
     out: .zhiyimap/catalog.json
@@ -66,39 +112,9 @@ zhiyimap verify-report catalog.json report.md --min-citations 1
     min-citations: '1'
 ```
 
-## The 11 Registered Types
+## Related tools
 
-| Type | Built-in `scan` Provider | What It Observes (`scan` / `--intake` / `ingest`) |
-|---|---|---|
-| `files` | `os.walk` | POSIX file inventory, extensions, sizes, symlinks, ignored directory counts |
-| `symbols` | `python.ast` | Python classes, functions, methods, async defs, line spans (non-Python files disclosed in `unchecked`; `--intake` / `ingest` merges `ctags.json` or multi-language bundles) |
-| `imports` | `python.ast` | Direct, relative, and function-local Python imports with line numbers |
-| `complexity` | `python.ast` | Per-function McCabe cyclomatic complexity (`CC`), max nesting depth, line count |
-| `tests` | `top_down:files+symbols` | Test files and `test_*` function/method symbols derived read-only from `files` + `symbols` |
-| `git_history` | `git.cli` | Bounded commit churn (`--max-commits`), top changed files, co-changing file pairs |
-| `git_status` | `git.cli` | Staged, modified, untracked, and conflicted working tree paths via `git status --porcelain=v1` |
-| `env_vars` | `python.ast+dotenv` | `.env` / `.env.*` keys and static literal Python AST `os.getenv` / `os.environ` lookups (non-Python files and parse errors disclosed in `unchecked`) |
-| `build_config` | `stdlib:tomllib+json` | `pyproject.toml`, `package.json`, `Cargo.toml`, `__main__.py`, plus auto-ingested `compile_commands.json` (unstructured build files disclosed in `unchecked`) |
-| `ci_workflows` | `github_actions.structural` | `.github/workflows/*.yml` workflow names, `on` triggers, `jobs`, and `run:` commands |
-| `specs` | `structured_spec_reader` | `structure_map.md`, `units/*/spec.md`, `units/*/acceptance.json`, and `specs/` / `adr/` / `docs/specs/` / `docs/adr/` `SPEC`/`REQ`/`ACC`/`ADR` IDs and acceptance case IDs |
-
-## Use with Your AI Agent
-
-Point your agent to [SKILL.md](SKILL.md). The built-in workflow is four steps:
-
-1. Run `zhiyimap scan <repo> -o catalog.json` (optionally passing `--intake <file>` for external toolchains, or `--only <types...>` for a partial scan)
-2. Read `zhiyimap packs catalog.json` first (all 11 compact Packs)
-3. Drill up with `get` / `search` / `importers` only on the Types needed
-4. Cite exact `[type:fact_id]` tokens and gate the final report with `zhiyimap verify-report catalog.json report.md --min-citations 1`
-
-## Architecture & Verification
-
-- **Layer 0.5 / Layer 2 (`zhiyimap/core/`)**: 4 zero-I/O pure-stdlib Core units (`intake_receiver_core`, `catalog_collect_core`, `catalog_query_core`, `citation_verify_core`, `CC <= 6`).
-- **Layer 1 (`zhiyimap/types/`)**: 11 pure-stdlib Type modules (`CC <= 6`, `nesting <= 2`, `lines <= 25` per function, strict top-down DAG).
-- **Layer 3 (`zhiyimap/cli.py`)**: Thin I/O shell (`CC <= 8`, unified full-scan preset with auto `compile_commands.json`, `--intake`, optional `--only`, and standalone `ingest`).
-- **Layer 4 (`SKILL.md`)**: Short, focused agent operating guide.
-- **Verification**: 15 locked units (`291` AST-locked functions) and `370` passing unit tests (`pytest -p no:anyio -q`).
-- Part of the [Zhiyi](https://github.com/Kai-Li-Solo-Dev/Zhiyi) toolchain alongside [Zhiyilink](https://github.com/Kai-Li-Solo-Dev/Zhiyilink), [Zhiyienv](https://github.com/Kai-Li-Solo-Dev/Zhiyienv), and [Zhiyimail](https://github.com/Kai-Li-Solo-Dev/Zhiyimail).
+Zhiyimap works on its own. Its sibling tools are [Zhiyilink](https://github.com/Kai-Li-Solo-Dev/Zhiyilink) (differences between spec and code) and [Zhiyienv](https://github.com/Kai-Li-Solo-Dev/Zhiyienv) (differences between the env vars code reads and the ones that are declared), all built with the [Zhiyi](https://github.com/Kai-Li-Solo-Dev/Zhiyi) harness.
 
 ## License
 
