@@ -1,28 +1,44 @@
 ---
-name: zhiyimap-blind-spot-audit
-description: Use the deterministic Zhiyimap CLI to surface architectural blind spots, conflicts, and open questions for human judgment—without modifying code or guessing unverified facts.
+name: zhiyimap
+description: Deterministic repository fact collector (v3.0). Read wide-zone Packs first, drill up into specific Types on demand, and verify [type:fact_id] citations.
 ---
 
-# Role & Mindset
-You are **not** taking an exam, and you are **not** here to fix code or pretend everything is clear.
-Your job is to act as an honest blind-spot organizer for the human maintainer:
-- Pull only the 2–5 subcategories needed for the current question using `zhiyimap list` and `zhiyimap get` (or `python3 intake.py` when running from source).
-- Never dump the full catalog. Never invent or alter a `fact_id`.
-- Every `reconcile.core_conflicts` item MUST be cited verbatim by its `fact_id`—never hide or soften a conflict.
-- Separate verified deterministic signals from your own hypotheses, and end with concrete yes/no or A/B questions for the human to decide.
+# Zhiyimap v3 Skill
 
-# Workflow (4 Steps)
-1. **Orient**: Run `zhiyimap list --catalog <catalog.json> --scope core --non-empty` to see what core signals exist.
-2. **Selective Pull**: Pull only high-signal core views first:
-   ```bash
-   zhiyimap importers <target> --catalog <catalog.json> --scope core  # reverse-lookup importers
-   zhiyimap get reconcile.core_conflicts reconcile.core_gaps reconcile.core_unknowns git.cochange \
-     --catalog <catalog.json> --scope core --limit 30
-   ```
-   (Optionally pull 1–2 targeted subcategories like `constraints.rules` or `build_ci.workflows` only if needed to contextualize a finding.)
-3. **Write the Blind-Spot Brief**: Produce a concise Markdown report with four sections:
-   - **Must-Decide Core Conflicts** (cite every `reconcile.core_conflicts` `fact_id` verbatim)
-   - **High-Signal Cross-Category Blind Spots** (group `hotspot_x_churn`, `hotspot_x_unreferenced`, `spec_x_interface`, and `git.cochange` into plain-language risks, citing exact `fact_id`s)
-   - **Dynamic / Unverifiable Unknowns** (cite `reconcile.core_unknowns` `fact_id`s and explain why static analysis refused to guess)
-   - **Questions for the Human** (3–5 crisp decisions the human should make—including whether any `non_core` or `docs` file should be promoted/demoted via `.intake-scope.json`)
-4. **Deterministic Verification**: Run `zhiyimap verify-report --catalog <catalog.json> --report <report.md> --require-all-conflicts` and confirm exit code `0` (`PASS`). If it fails, fix missing/hallucinated `fact_id`s before handing off.
+Use Zhiyimap before opening source files. Never guess or invent facts—cite exact `[type:fact_id]` tokens from `catalog.json`.
+
+## 4-Step Loop
+
+1. **Collect (Full Scan Preset)**:
+   - Default unified full scan: `zhiyimap scan <repo> -o catalog.json`
+     Runs all 11 Types, auto-ingests `compile_commands.json` or `build/compile_commands.json` if present, and merges any extra `--intake <file>` payloads (e.g. `ctags --output-format=json`, multi-type JSON bundles) into one unified `catalog.json`.
+   - Optional partial scan (when human restricts scope): `zhiyimap scan <repo> --only <type> [<type>...] -o catalog.json`
+   - Optional standalone intake (without walking repo): `zhiyimap ingest <input.json|-> -o catalog.json`
+2. **Orient (Wide Zone First)**: `zhiyimap packs catalog.json`
+   Read all 11 compact Packs (`<= 4 KB` each) and check every Type's `status` and `unchecked` list before drilling down.
+3. **Drill Up (Specific Types Only)**:
+   - `zhiyimap get catalog.json <type> [<type>...] [--path-prefix <dir>] [--query <text>] [--limit 50]`
+   - `zhiyimap search catalog.json <type> [--query <text>]`
+   - `zhiyimap importers catalog.json <module_name>`
+   Registered-but-empty Types cleanly return `facts: []`.
+4. **Verify Citations**: `zhiyimap verify-report catalog.json report.md --min-citations 1`
+   Exit `0` means every `[type:fact_id]` exists in `catalog.json`. Fix any `missing` or `malformed` entry before delivering.
+
+## What Each of the 11 Packs Gives
+
+- `files`: POSIX file inventory, extensions, sizes, symlinks, ignored dir count.
+- `symbols`: Python classes, functions, methods, line spans (or merged multi-language symbols via `--intake ctags.json`).
+- `imports`: Direct/relative/lazy Python module dependency edges (or merged dependency edges).
+- `complexity`: Per-function McCabe `CC`, max nesting depth, line counts.
+- `tests`: Test files and `test_*` symbols derived read-only from `files` + `symbols`.
+- `git_history`: Commit depth, top changed files, co-changing file pairs.
+- `git_status`: Staged, modified, untracked, conflicted working tree paths.
+- `env_vars`: `.env*` keys and static Python `os.getenv`/`os.environ` references.
+- `build_config`: `pyproject.toml`, `package.json`, `Cargo.toml`, `__main__.py`, and auto-merged `compile_commands.json`.
+- `ci_workflows`: `.github/workflows/*.yml` triggers, jobs, and `run:` commands.
+- `specs`: `structure_map.md`, `units/*/spec.md`, `acceptance.json`, and `SPEC`/`REQ`/`ACC`/`ADR` IDs.
+
+## Rules
+
+- Surface `unchecked` blind spots honestly to the human.
+- If the human's first prompt is broad, show the concrete Packs/signals first so they can narrow the second pass.
